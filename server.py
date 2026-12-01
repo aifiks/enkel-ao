@@ -63,6 +63,8 @@ from src.html_templates import (generate_stats_page, generate_error_page,
 from src import stats_store
 from src import adminsti
 from src import feedback_store
+from src import medobs_store
+from src import push_varsel
 from src import share_store
 from src import fellestur_store
 from src import fellestur_peer
@@ -70,9 +72,13 @@ from src import email_notify
 from src.utils import parse_user_agent
 from src.ao_import_httpx import (AO2_DRIFTSFEIL, Ao2ImportUavklart, Ao2UtilgjengeligForInnsending,
                                  post_with_curl, number_of_sightings_submitted,
-                                 upload_photo_to_published_sighting, fetch_new_notifications)
+                                 upload_photo_to_published_sighting, fetch_new_notifications,
+                                 fetch_ao_inbox_preview, fetch_ao_conversation_latest_message,
+                                 fetch_ao_notifications_preview)
 from src.ao3_import import logg_inn_pa_ao3, send_via_ao3
 from src.ao_sightings import fetch_my_sightings, fetch_raw_row
+from src.ao_species_stats import hent_mine_artstall
+from src.ao_projects import hent_prosjekter
 from src import ao_edit
 from src.ao_coobserver import fjern_meg
 from src.ao_observers import observer_setup
@@ -187,6 +193,19 @@ _ao_search_observers_hits = {}
 AO_SEARCH_OBSERVERS_MAX_PER_WINDOW = 100
 AO_SEARCH_OBSERVERS_WINDOW_SEC = 600
 
+# Medobs-backupen er egen database (ikke en AO-proxy), men fortsatt anonymt
+# nøklet kun på et selvvalgt brukernavn — en kvote hindrer at endepunktet
+# brukes til å fylle databasen med useriøse rader.
+_medobs_hits = {}
+MEDOBS_MAX_PER_WINDOW = 100
+MEDOBS_WINDOW_SEC = 600
+
+# Push-abonnementer: et ekte abonnement registreres én gang per enhet, pluss en
+# idempotent fornyelse når Innstillinger åpnes. Taket hindrer bare søppelrader.
+_push_hits = {}
+PUSH_MAX_PER_WINDOW = 30
+PUSH_WINDOW_SEC = 600
+
 # Rent opplysende statistikk-endepunkter, men fortsatt anonyme og ubeskyttet —
 # uten tak kan de spammes for å forurense /stats og eksport-tellerne.
 _logview_hits = {}
@@ -205,7 +224,7 @@ _arbeidsliste_skrive_hits = {}
 _ALLE_RATE_HITS = (
     _feedback_hits, _share_hits, _fellestur_hits, _fellestur_peer_hits,
     _fellestur_poll_hits, _ao_login_hits, _ao3_private_sites_hits, _ao_search_observers_hits,
-    _logview_hits, _log_export_hits,
+    _logview_hits, _log_export_hits, _medobs_hits, _push_hits,
     _arbeidsliste_ip_hits, _arbeidsliste_skrive_hits,
 )
 _siste_rate_opprydding = [0.0]
@@ -245,6 +264,12 @@ _MAX_BODY_PER_PATH = {
     # AO-skjema (opptil ~312 KB) følger med i bodyen.
     '/api/ao-sighting-save': 5 * 1024 * 1024,
     '/api/fellestur-sync': 8 * 1024 * 1024,
+    # Maks 50 rader à navn (200 tegn) + aktiv-flagg — se src/medobs_store.py
+    '/api/medobs-save': 64 * 1024,
+    '/api/medobs-load': 4 * 1024,
+    # Et PushSubscription-objekt er et endepunkt (<1 KB) og to korte nøkler
+    '/api/push-subscribe': 4 * 1024,
+    '/api/push-unsubscribe': 4 * 1024,
     _ARBEIDSLISTE_API: arbeidsliste_store.MAKS_BODY_BYTES + 1024,
     _ARBEIDSLISTE_API + '/innlogging': 4096,
     _ARBEIDSLISTE_API + '/slett': 1024,
@@ -315,6 +340,12 @@ def _ao2_reserveinfo(status, fase):
     return {'code': 'ao2_unavailable_before_import', 'error': 'Artsobservasjoner svarer ikke akkurat nå.'}
 
 
+class EnkelAOServer(ThreadingHTTPServer):
+    """Gi innkommende forbindelser plass når appfiler hentes parallelt."""
+
+    request_queue_size = 128
+
+
 class Handler(SimpleHTTPRequestHandler):
     """HTTP request handler med API-routing."""
 
@@ -371,8 +402,28 @@ class Handler(SimpleHTTPRequestHandler):
             self._handle_ao_queue_count_post()
             return
 
+        if parsed.path == '/api/ao-my-species-stats':
+            self._handle_ao_my_species_stats_post()
+            return
+
+        if parsed.path == '/api/ao-projects':
+            self._handle_ao_projects_post()
+            return
+
         if parsed.path == '/api/ao-messages':
             self._handle_ao_messages_post()
+            return
+
+        if parsed.path == '/api/ao-messages-preview':
+            self._handle_ao_messages_preview_post()
+            return
+
+        if parsed.path == '/api/ao-conversation-latest':
+            self._handle_ao_conversation_latest_post()
+            return
+
+        if parsed.path == '/api/ao-notifications-preview':
+            self._handle_ao_notifications_preview_post()
             return
 
         if parsed.path == '/api/ao-my-sightings':
@@ -433,6 +484,22 @@ class Handler(SimpleHTTPRequestHandler):
 
         if parsed.path == '/api/share-delete':
             self._handle_share_delete_post()
+            return
+
+        if parsed.path == '/api/medobs-load':
+            self._handle_medobs_load_post()
+            return
+
+        if parsed.path == '/api/medobs-save':
+            self._handle_medobs_save_post()
+            return
+
+        if parsed.path == '/api/push-subscribe':
+            self._handle_push_subscribe_post()
+            return
+
+        if parsed.path == '/api/push-unsubscribe':
+            self._handle_push_unsubscribe_post()
             return
 
         if parsed.path == '/api/feedback':
@@ -716,6 +783,65 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             logger.error(f'[SHARE] Feil ved sletting: {e}')
             self._send_json({'error': 'Kunne ikke slette deling'}, status=500)
+
+    def _handle_medobs_load_post(self):
+        """Backup-henting: medobs-lista for en AO-bruker (se src/medobs_store.py)."""
+        try:
+            if not _rate_ok(_medobs_hits, self._client_ip(), MEDOBS_MAX_PER_WINDOW, MEDOBS_WINDOW_SEC):
+                self._send_json({'list': []}, status=429)
+                return
+            data = self._read_json_body()
+            username = data.get('username', '')
+            self._send_json({'list': medobs_store.load_list(username)})
+        except Exception as e:
+            logger.warning(f'[medobs] Feil ved henting: {e}')
+            self._send_json({'list': []}, status=500)
+
+    def _handle_medobs_save_post(self):
+        """Backup-lagring: medobs-lista for en AO-bruker (se src/medobs_store.py)."""
+        try:
+            if not _rate_ok(_medobs_hits, self._client_ip(), MEDOBS_MAX_PER_WINDOW, MEDOBS_WINDOW_SEC):
+                self._send_json({'ok': False}, status=429)
+                return
+            data = self._read_json_body()
+            username = data.get('username', '')
+            raw_list = data.get('list', [])
+            if not username or not isinstance(raw_list, list):
+                self._send_json({'ok': False, 'error': 'Mangler brukernavn eller ugyldig liste'}, status=400)
+                return
+            ok = medobs_store.save_list(username, raw_list)
+            self._send_json({'ok': ok}, status=200 if ok else 500)
+        except Exception as e:
+            logger.warning(f'[medobs] Feil ved lagring: {e}')
+            self._send_json({'ok': False, 'error': 'Kunne ikke lagre'}, status=500)
+
+    def _handle_push_subscribe_post(self):
+        """Lagre et push-abonnement (se src/push_varsel.py). Sender aldri noe selv."""
+        try:
+            if not _rate_ok(_push_hits, self._client_ip(), PUSH_MAX_PER_WINDOW, PUSH_WINDOW_SEC):
+                self._send_json({'ok': False}, status=429)
+                return
+            data = self._read_json_body()
+            if not push_varsel.lagre_abonnement(data.get('subscription'), data.get('emner')):
+                self._send_json({'ok': False, 'error': 'Ugyldig abonnement'}, status=400)
+                return
+            self._send_json({'ok': True})
+        except Exception as e:
+            logger.warning(f'[PUSH] Feil ved lagring av abonnement: {e}')
+            self._send_json({'ok': False, 'error': 'Kunne ikke lagre'}, status=500)
+
+    def _handle_push_unsubscribe_post(self):
+        """Fjern et push-abonnement. Ukjent endepunkt er ikke en feil."""
+        try:
+            if not _rate_ok(_push_hits, self._client_ip(), PUSH_MAX_PER_WINDOW, PUSH_WINDOW_SEC):
+                self._send_json({'ok': False}, status=429)
+                return
+            data = self._read_json_body()
+            push_varsel.slett_abonnement(data.get('endpoint'))
+            self._send_json({'ok': True})
+        except Exception as e:
+            logger.warning(f'[PUSH] Feil ved sletting av abonnement: {e}')
+            self._send_json({'ok': False, 'error': 'Kunne ikke slette'}, status=500)
 
     def _read_json_body(self):
         content_length = int(self.headers.get('Content-Length', 0))
@@ -1011,6 +1137,54 @@ class Handler(SimpleHTTPRequestHandler):
             logger.error(f'[AO-QUEUE] Kunne ikke hente kø-antall: {e}')
             self._send_json({'count': None}, status=200)
 
+    def _handle_ao_projects_post(self):
+        """
+        Prosjekter brukeren kan knytte et funn til, for prosjektvelgeren i detaljvinduet.
+        Body: `{loginToken, authCookie, search}`. Tomt søk gir brukerens egne prosjekter.
+
+        Svarer `{'projects': [{id, name, mine}], 'needsLogin': bool}`, se
+        src/ao_projects.py. Uinnlogget eller AO-feil gir tom liste, aldri 500.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+            if not login_token or not auth_cookie:
+                self._send_json({'projects': [], 'needsLogin': True}, status=200)
+                return
+            self._send_json(hent_prosjekter(login_token, auth_cookie, str(data.get('search') or '')),
+                            status=200)
+        except Exception as e:
+            logger.error(f'[AO-PROSJEKT] Kunne ikke hente prosjekter: {e}')
+            self._send_json({'projects': [], 'needsLogin': False}, status=200)
+
+    def _handle_ao_my_species_stats_post(self):
+        """
+        Brukerens egne arts-tall hos AO (kun Fugler denne runden) — antall
+        arter totalt og i inneværende år, se src/ao_species_stats.py.
+
+        Svarer `{'fuglerTotalt': N, 'fuglerIAr': N}`, eller begge `None` hvis
+        AO ikke kunne spørres. Følger ekstern-API-konvensjonen: aldri 500 ut
+        til klienten, kun degradert svar.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+
+            if not login_token or not auth_cookie:
+                self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
+                return
+
+            result = hent_mine_artstall(login_token, auth_cookie)
+            if result is None:
+                self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
+                return
+            self._send_json(result, status=200)
+        except Exception as e:
+            logger.error(f'[ARTSTALL] Kunne ikke hente arts-tall: {e}')
+            self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
+
     def _handle_ao_messages_post(self):
         """
         Hvor mange uleste meldinger og driftsvarsler brukeren har hos AO.
@@ -1040,6 +1214,107 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             logger.error(f'[AO-MELDINGER] Kunne ikke hente meldingstall: {e}')
             self._send_json({'nyeMeldinger': None, 'nyeVarsler': None}, status=200)
+
+    def _handle_ao_messages_preview_post(self):
+        """
+        Kort forhåndsvisning (emne, avsender, dato) av de nyeste radene i AOs
+        Innboks - for nysgjerrige brukere som vil se NOE uten å gå til AO.
+
+        I MOTSETNING til `/api/ao-messages`: dette er en tyngre, EKSPLISITT
+        handling (full HTML-sidelasting hos AO), ikke noe som skal kalles i
+        bakgrunnen eller på et tidsintervall. Frontend skal kun kalle dette
+        når brukeren selv ber om å se innholdet - se docs/ao-meldinger.md om
+        hvorfor (sidevisning kan ha bieffekter hos AO).
+
+        Svarer `{'meldinger': [...]}`, eller `{'meldinger': None}` hvis AO
+        ikke kunne spørres eller siden ikke kunne tolkes. Følger
+        ekstern-API-konvensjonen: aldri 500 ut til klienten.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+
+            if not login_token or not auth_cookie:
+                self._send_json({'meldinger': None}, status=200)
+                return
+
+            meldinger = fetch_ao_inbox_preview(login_token, auth_cookie)
+            self._send_json({'meldinger': meldinger}, status=200)
+        except Exception as e:
+            logger.error(f'[AO-MELDINGER] Kunne ikke hente forhåndsvisning: {e}')
+            self._send_json({'meldinger': None}, status=200)
+
+    def _handle_ao_conversation_latest_post(self):
+        """
+        Siste innlegg (menneskeskrevet eller automatisk statusendring) i én
+        AO-samtaletråd - selve meldingsteksten Innboks-forhåndsvisningen
+        over ikke har (den har kun emnet, ikke innholdet).
+
+        `samtaleId` valideres HER, FØR fetch-funksjonen i det hele tatt
+        kalles, som et eget sikkerhetslag mot SSRF - i tillegg til
+        valideringen i fetch_ao_conversation_latest_message selv. Klienten
+        skal ALDRI kunne sende en vilkårlig URL; kun et rent, positivt
+        heltall, som serveren selv bygger AO-URL-en fra.
+
+        Samme forsiktighet som forhåndsvisningen: EKSPLISITT handling, ikke
+        noe frontend kaller automatisk - se docs/ao-meldinger.md.
+
+        Svarer `{'melding': {...}}`, eller `{'melding': None}` ved
+        feil/uinnlogget/ugyldig id. Følger ekstern-API-konvensjonen: aldri
+        500 ut til klienten.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+            samtale_id = data.get('samtaleId')
+
+            if not login_token or not auth_cookie:
+                self._send_json({'melding': None}, status=200)
+                return
+            if (not isinstance(samtale_id, int) or isinstance(samtale_id, bool)
+                    or samtale_id < 1):
+                self._send_json({'melding': None}, status=200)
+                return
+
+            melding = fetch_ao_conversation_latest_message(login_token, auth_cookie, samtale_id)
+            self._send_json({'melding': melding}, status=200)
+        except Exception as e:
+            logger.error(f'[AO-MELDINGER] Kunne ikke hente samtaleinnhold: {e}')
+            self._send_json({'melding': None}, status=200)
+
+    def _handle_ao_notifications_preview_post(self):
+        """
+        Kort forhåndsvisning av AOs Driftsmeldinger - avsender, FULL tekst
+        (ikke bare et emne, ulikt Innboks) og tidspunkt, for nysgjerrige
+        brukere som vil se NOE uten å gå til AO.
+
+        **Viktig bieffekt:** dette kallet gjør nøyaktig samme HTTP-forespørsel
+        som en vanlig sidevisning, og å ÅPNE denne AO-siden markerer varsler
+        som lest (bekreftet 20.11.2026, se docs/ao-meldinger.md). Frontend
+        skal KUN kalle dette fra en eksplisitt brukerhandling, og tydelig
+        varsle om at badge-tallet kan forsvinne som følge av det - se samme
+        forsiktighet i `/api/ao-messages-preview`.
+
+        Svarer `{'meldinger': [...]}`, eller `{'meldinger': None}` hvis AO
+        ikke kunne spørres eller siden ikke kunne tolkes. Følger
+        ekstern-API-konvensjonen: aldri 500 ut til klienten.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+
+            if not login_token or not auth_cookie:
+                self._send_json({'meldinger': None}, status=200)
+                return
+
+            meldinger = fetch_ao_notifications_preview(login_token, auth_cookie)
+            self._send_json({'meldinger': meldinger}, status=200)
+        except Exception as e:
+            logger.error(f'[AO-MELDINGER] Kunne ikke hente driftsmelding-forhåndsvisning: {e}')
+            self._send_json({'meldinger': None}, status=200)
 
     def _handle_ao_my_sightings_post(self):
         """
@@ -1865,6 +2140,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self._handle_ao_rarity_api(parsed)
             elif parsed.path == '/api/fellestur':
                 self._handle_fellestur_get(parsed)
+            elif parsed.path == '/api/push-public-key':
+                # null = push er ikke satt opp på denne serveren; siden sier fra
+                self._send_json({'publicKey': push_varsel.hent_offentlig_nokkel()})
             else:
                 self._handle_static_files(parsed)
         except Exception as e:
@@ -2040,11 +2318,15 @@ class Handler(SimpleHTTPRequestHandler):
                     'east': east_raw,
                     'west': west_raw,
                 }
+            kun_egne = params.get('kilde', [''])[0] == 'egne'
             sites, refreshed_auth_cookie, refreshed_login_token, auth_failed = handle_ao_sites_search(
                 lat_raw, lon_raw, size_raw, ao_mobile_base, user_id, login_token, auth_cookie,
-                location_db=_location_db, username=username, client_ip=self._client_ip(), **bbox_kwargs
+                location_db=_location_db, username=username, client_ip=self._client_ip(),
+                kun_egne=kun_egne, **bbox_kwargs
             )
             response_data = {'sites': sites}
+            if _location_db and os.getenv('KART_FRA_LOKAL_DB') == '1' and not kun_egne:
+                response_data['lokal'] = True  # nettleseren henter egne (med polygon) i bakgrunnen
             logger.debug(f'ao-sites refresh: refreshed={refreshed_auth_cookie is not None}, auth_failed={auth_failed}')
             if refreshed_auth_cookie:
                 response_data['refreshedAuthCookie'] = refreshed_auth_cookie
@@ -2417,13 +2699,13 @@ def run(port=3000):
     """Start HTTP-serveren."""
     os.chdir(BASE_DIR)
     server_address = ('', port)
-    httpd = ThreadingHTTPServer(server_address, Handler)
+    httpd = EnkelAOServer(server_address, Handler)
     # Generer admin-stien allerede nå, ikke første gang noen treffer den.
     # Driftssiden leser fila for å bygge lenker, og den skal ikke måtte vente
     # på at noen tilfeldigvis poker en URL etter en deploy.
     adminsti.hent_admin_sti()
     _start_arbeidsliste_rydding()
-    logger.info(f'Server kjører på port {port} (log_level={LOG_LEVEL})')
+    logger.info(f'Server kjører på port {port} (log_level={LOG_LEVEL}, forbindelseskø={httpd.request_queue_size})')
     httpd.serve_forever()
 
 

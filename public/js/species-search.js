@@ -9,9 +9,9 @@ import {
   getSpeciesMeta,
   findBokmalByNynorskTerm,
   searchSpecies,
-} from './species_offline.js?v=v1.61.0';
-import { speciesDisplayName, loadNynorskArtsnavn } from './storage.js?v=v1.61.0';
-import { t } from './i18n.js?v=v1.61.0';
+} from './species_offline.js?v=v1.66.0';
+import { speciesDisplayName, loadNynorskArtsnavn } from './storage.js?v=v1.66.0';
+import { t } from './i18n.js?v=v1.66.0';
 
 export { searchSpecies };
 
@@ -255,8 +255,8 @@ export async function fetchResults(term, state, dom, callbacks) {
     state.activeIndex = -1;
     renderResults(state, dom);
     dom.emptyMsgEl.style.display = q.length ? 'block' : 'none';
-    if (!q.length) dom.emptyMsgEl.textContent = 'Ingen treff ennå. Skriv minst 2 tegn.';
-    else dom.emptyMsgEl.textContent = 'Skriv litt mer for å få treff.';
+    if (!q.length) dom.emptyMsgEl.textContent = t('species.min_two_chars');
+    else dom.emptyMsgEl.textContent = t('species.type_more');
     return;
   }
 
@@ -281,7 +281,7 @@ export async function fetchResults(term, state, dom, callbacks) {
     renderResults(state, dom);
     dom.emptyMsgEl.style.display = state.currentResults.length ? 'none' : 'block';
     if (!state.currentResults.length) dom.emptyMsgEl.textContent = tomMelding;
-    callbacks.updateStatus('idle', 'Klar for søk');
+    callbacks.updateStatus('idle', t('species.ready'));
   }
 
   // Den lokale artslista er primærkilden. Den ligger allerede på enheten
@@ -305,11 +305,11 @@ export async function fetchResults(term, state, dom, callbacks) {
 
   // Ingen treff lokalt (eller ikke-fugl som bruker live-søk mot AO).
   if (forceOffline) {
-    visOfflineTreff([], erFugl ? 'Ingen treff i offline-listen.' : t('species.offline_birds_only'));
+    visOfflineTreff([], erFugl ? t('species.no_offline_hits') : t('species.offline_birds_only'));
     return;
   }
 
-  callbacks.updateStatus('loading', 'Søker i Artsobservasjoner …');
+  callbacks.updateStatus('loading', t('species.searching_ao'));
 
   function withTimeout(promise, ms) {
     return Promise.race([
@@ -358,18 +358,18 @@ export async function fetchResults(term, state, dom, callbacks) {
 
     if (!state.currentResults.length) {
       dom.emptyMsgEl.style.display = 'block';
-      dom.emptyMsgEl.textContent = 'Ingen treff fra Artsobservasjoner.';
+      dom.emptyMsgEl.textContent = t('species.no_ao_hits');
     }
 
-    callbacks.updateStatus('idle', 'Klar for søk');
+    callbacks.updateStatus('idle', t('species.ready'));
   } catch (err) {
     if (!erFugl) {
       state.currentResults = [];
       state.activeIndex = -1;
       renderResults(state, dom);
       dom.emptyMsgEl.style.display = 'block';
-      dom.emptyMsgEl.textContent = 'Kunne ikke søke etter pattedyr uten nettverk.';
-      callbacks.updateStatus('error', 'Nettverksfeil');
+      dom.emptyMsgEl.textContent = t('species.non_bird_offline_err');
+      callbacks.updateStatus('error', t('species.network_error'));
       return;
     }
     const serverNede = err instanceof TypeError;
@@ -393,20 +393,20 @@ export async function fetchResults(term, state, dom, callbacks) {
     renderResults(state, dom);
 
     const settingsLenke =
-      '<a href="/settings.html" style="color:#3b82f6;text-decoration:underline;">⚙️ Innstillinger</a>';
+      `<a href="/settings.html" style="color:#3b82f6;text-decoration:underline;">⚙️ ${t('settings.title')}</a>`;
     let årsak;
     if (serverNede) {
-      årsak = 'Ingen kontakt med server';
+      årsak = t('species.no_server_contact');
     } else if (!navigator.onLine) {
-      årsak = 'Du er offline';
+      årsak = t('species.you_are_offline');
     } else {
-      årsak = 'AO svarer ikke';
+      årsak = t('species.ao_not_responding');
     }
-    const statusHtml = årsak + ' — bruker lokal artsliste — ' + settingsLenke;
+    const statusHtml = `${årsak} — ${t('species.using_local_list')} — ${settingsLenke}`;
     callbacks.updateStatus('error', årsak, statusHtml);
     if (!state.currentResults.length) {
       dom.emptyMsgEl.style.display = 'block';
-      dom.emptyMsgEl.textContent = 'Ingen treff i lokal artsliste.';
+      dom.emptyMsgEl.textContent = t('species.no_local_hits');
     }
   }
 }

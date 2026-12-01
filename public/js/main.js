@@ -10,7 +10,7 @@
 // og en manglende navngitt eksport gir SyntaxError som stopper HELE main.js,
 // ikke bare den ene funksjonen. Bump ved hver nye eksport vi blir avhengige
 // av. Samme fallgruve som storage.js-importen under og map.js sin api.js-import.
-import { logPageView, loadActivities, fetchAoSites, ensureAoPrivateSites, getCachedPrivateSites, loadSpeciesGroupLists } from './api.js?v=v1.61.0';
+import { logPageView, loadActivities, fetchAoSites, ensureAoPrivateSites } from './api.js?v=v1.66.0';
 // Versjonert import: denne linjen har en HARD avhengighet til to navngitte
 // eksporter (loadAoDirectAutoClear/saveAoDirectAutoClear) som ikke fantes i
 // tiderligere versjoner av storage.js. Uten ?v= her kan Cloudflare servere en
@@ -19,10 +19,10 @@ import { logPageView, loadActivities, fetchAoSites, ensureAoPrivateSites, getCac
 // altså hele appen, se samme fallgruve for map.js/location.js (v1.53.15) og
 // sjekklisten i CLAUDE.md. Bump SAMTIDIG som index.html sin egen ?v=-tag for
 // main.js, hver gang storage.js får en ny eksport main.js begynner å bruke.
-import { loadObservations, saveObservations, loadAoSearchRadius, saveAoSearchRadius, loadLocationSortMode, saveLocationSortMode, loadAoDirectAutoClear, saveAoDirectAutoClear, saveLastKnownPosition, loadLastKnownPosition, activityDisplayName, activityBokmalName, genderDisplayName, ageDisplayName, unitDisplayName, discoveryMethodDisplayName, lesArbeidslisteForOverforing, loadAllowUnknownCount, loadAllowEstimatedCount } from './storage.js?v=v1.61.0';
-import { setStatus, setLocationStatus, showToast, showOfflineNotAvailableDialog, haversine, MODE_SPLASH_DURATION_MS } from './ui.js?v=v1.61.0';
-import { t, applyTranslations } from './i18n.js?v=v1.61.0';
-import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, initLocation, openMap, openMapPage, updateCreateSiteBtnVisibility, initCreateSite } from './location.js?v=v1.61.0';
+import { loadObservations, saveObservations, loadAoSearchRadius, saveAoSearchRadius, loadLocationSortMode, saveLocationSortMode, loadAoDirectAutoClear, saveAoDirectAutoClear, saveLastKnownPosition, loadLastKnownPosition, saveCurrentPlace, loadCurrentPlace, clearCurrentPlace, activityDisplayName, lesArbeidslisteForOverforing, loadAllowUnknownCount, loadAllowEstimatedCount, leggTilMedobservatorer } from './storage.js?v=v1.66.0';
+import { setStatus, setLocationStatus, showToast, showOfflineNotAvailableDialog, haversine, MODE_SPLASH_DURATION_MS } from './ui.js?v=v1.66.0';
+import { t, applyTranslations } from './i18n.js?v=v1.66.0';
+import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, initLocation, openMap, openMapPage, updateCreateSiteBtnVisibility, initCreateSite } from './location.js?v=v1.66.0';
 // Versjonert import: observations.js sitt eget innhold (ikke bare hvilke
 // eksporter den har) endret seg vesentlig i dag (speciesDisplayName-bruk i
 // ③-lista og slett-toasten). En stale cachet kopi av selve FILEN - ikke bare
@@ -32,8 +32,8 @@ import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, initLocation, openMap, openMa
 // timer, uten noen SyntaxError som varsler om det (funksjonene fantes jo
 // allerede - bare med gammel logikk). Se species-search.js/
 // observation-commit.js under for samme fiks, og docs/CLAUDE.md.
-import { renderObservations } from './observations.js?v=v1.61.0';
-import { getVisitTimeSpan, isVisitLocked, visitExists } from './visits.js';
+import { renderObservations, showGroupEditModal } from './observations.js?v=v1.66.0';
+import { getVisitTimeSpan, isVisitLocked, visitExists, getObservationVisitKey } from './visits.js';
 
 // Nye moduler
 import { updateSectionStates, pulseSearchFieldAndFocus, syncPairGenderOption } from './form-state.js?v=v1.61.0';
@@ -43,19 +43,19 @@ import { updateSectionStates, pulseSearchFieldAndFocus, syncPairGenderOption } f
 // gang har vært versjonert. Dette var den faktiske årsaken til at Kjetil
 // testet v1.53.25 og fortsatt bare så gammel oppførsel i vanlig søk -
 // nettleseren hans hadde en cachet species-search.js fra v1.53.24.
-import { fetchResults, renderResults, chooseItem, updateSubtaxaCheckboxState } from './species-search.js?v=v1.61.0';
-import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.61.0';
+import { fetchResults, renderResults, chooseItem, updateSubtaxaCheckboxState } from './species-search.js?v=v1.66.0';
+import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.66.0';
 import { handleExport, handleCopy, handleCopyAndOpen, handleClear, handleDirectSend, oppdaterAoKoHint, aoSendingPagar }
-  from './export-operations.js?v=v1.61.0';
+  from './export-operations.js?v=v1.66.0';
 import { openShareDialog } from './share.js';
-import { initAutocomplete } from './autocomplete.js?v=v1.61.0';
-import { initNewsSplash } from './news-splash.js?v=v1.61.0';
-import { initFirstRunHint, shouldShowHint } from './first-run-hint.js?v=v1.61.0';
-import { initSpeciesGroupHint } from './species-group-hint.js?v=v1.61.0';
+import { initAutocomplete } from './autocomplete.js?v=v1.66.0';
+import { initNewsSplash } from './news-splash.js?v=v1.66.0';
+import { initFirstRunHint, shouldShowHint } from './first-run-hint.js?v=v1.66.0';
+import { initSpeciesGroupHint } from './species-group-hint.js?v=v1.66.0';
 import { hentAktivFellestur, forlatFellestur } from './fellestur-client.js';
 import { oppdaterSpeilFraServer, hentSpeilVersjon, lastSpeil } from './fellestur-sync.js';
 import { aktivInnhentetListe, lukkInnhentetListe } from './arbeidsliste-lokal.js';
-import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.61.0';
+import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.66.0';
 import {
   getNetworkMode,
   cycleNetworkMode,
@@ -65,41 +65,24 @@ import {
   fetchLocationsWithNetworkMode,
   saveOpportunisticOfflineLocations,
   syncNetworkModeToServiceWorker,
-} from './offline-db.js?v=v1.61.0';
+} from './offline-db.js?v=v1.66.0';
+import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.66.0';
+import { initArtsgruppeVelger } from './species-group-nav.js?v=v1.66.0';
 
 // ============================================================
-// Applikasjonstilstand
+// Applikasjonstilstand (fugl = '8'; andre artsgrupper lever i arter.html)
 // ============================================================
-const SPECIES_GROUP_STORAGE_KEY = 'ao_species_group_v1';
-
-function loadSelectedSpeciesGroup() {
-  try {
-    return localStorage.getItem(SPECIES_GROUP_STORAGE_KEY) === '11' ? '11' : '8';
-  } catch {
-    return '8';
-  }
-}
-
-function saveSelectedSpeciesGroup(groupId) {
-  try {
-    localStorage.setItem(SPECIES_GROUP_STORAGE_KEY, groupId);
-  } catch {
-    // Ikke kritisk om localStorage er utilgjengelig
-  }
-}
-
 const appState = {
   currentResults: [],
   activeIndex: -1,
   debounceTimer: null,
   selectedSpecies: null,
-  selectedSpeciesGroup: loadSelectedSpeciesGroup(),
+  selectedSpeciesGroup: '8',
   searchPulseTimeout: null,
   observations: [],
   currentPosition: null,
   currentPlaceName: '',
   currentPlaceId: null,
-  currentPlaceIsMine: false,
   // Satt når man hopper tilbake til et besøk med blyanten i ③. Da er nye
   // observasjoner etterregistreringer *inni* det besøket, og arver besøkets
   // klokkeslett i stedet for å få «nå». Nullstilles så snart plassen endres
@@ -173,9 +156,6 @@ const dom = {
   ageSelect: document.getElementById('age'),
   genderSelect: document.getElementById('gender'),
   genderPairHint: document.getElementById('gender-pair-hint'),
-  mammalFieldsRow: document.getElementById('mammal-fields-row'),
-  unitSelect: document.getElementById('unit'),
-  discoveryMethodSelect: document.getElementById('discovery-method'),
   countEstimatedCheckbox: document.getElementById('count-estimated'),
   countEstimatedRow: document.getElementById('count-estimated-row'),
   countUnknownCheckbox: document.getElementById('count-unknown'),
@@ -317,7 +297,9 @@ function renderAoStatusBadge(statusDot, username, hasCredentials) {
   }
 }
 
-function updateAoDirectVisibility() {
+let aoVisningsBrukernavn = null;
+
+function renderAoDirectVisibility() {
   // Badgen oppdateres FØR noen tidlige returer, slik at den aldri blir stående tom
   // selv om resten av innloggingsraden ikke finnes på siden.
   let username = '';
@@ -329,18 +311,52 @@ function updateAoDirectVisibility() {
     // localStorage utilgjengelig → behandles som ikke innlogget
   }
   renderAoStatusBadge(document.getElementById('ao-status-dot'), username, hasCredentials);
-  if (!dom.aoDirectRow) return;
-  dom.aoDirectRow.style.display = hasCredentials ? 'block' : 'none';
-  // Ligger det funn til gjennomgang hos AO fra før, skal brukeren vite det FØR sending
-  // (scoped publisering lar dem stå). Best-effort og cachet — se oppdaterAoKoHint().
-  if (hasCredentials) {
-    oppdaterAoKoHint(dom);
-  } else if (dom.aoKoHint) {
-    dom.aoKoHint.style.display = 'none';
+  if (dom.aoDirectRow) dom.aoDirectRow.style.display = hasCredentials ? 'block' : 'none';
+  if (!hasCredentials || username !== aoVisningsBrukernavn) {
+    // Tellere fra forrige konto skal ikke bli stående ved utlogging/kontobytte.
+    if (dom.aoKoHint) dom.aoKoHint.style.display = 'none';
+    const mailLink = document.getElementById('ao-mail-link');
+    if (mailLink) mailLink.style.display = 'none';
   }
+  aoVisningsBrukernavn = username;
   // Uten innlogging: vis CTA så nye brukere ser at direkte publisering finnes
   const loginCta = document.getElementById('ao-login-cta');
   if (loginCta) loginCta.style.display = hasCredentials ? 'none' : 'flex';
+  return hasCredentials;
+}
+
+function updateAoDirectVisibility() {
+  const hasCredentials = renderAoDirectVisibility();
+  // Disse oppslagene kan bruke nettverket. Lokal visning ved kontobytte eller
+  // gjenopptakelse av en fane skal ikke utløse dem.
+  oppdaterAoMeldingBadge();
+  if (dom.aoDirectRow && hasCredentials) oppdaterAoKoHint(dom);
+}
+
+/**
+ * Viser et hint i toppmenyen («✉️» + telleboble) når AO har uleste
+ * innboks-meldinger eller driftsvarsler — se docs/ao-meldinger.md. Rent
+ * opplysende og best-effort: ingen tokens eller et feilende AO-kall skjuler
+ * bare ikonet igjen, viser aldri en feilmelding.
+ */
+async function oppdaterAoMeldingBadge() {
+  const link = document.getElementById('ao-mail-link');
+  const badge = document.getElementById('ao-mail-badge-count');
+  if (!link || !badge) return;
+  // Som kø-hintet (oppdaterAoKoHint): ingen bakgrunnskall mot nettverket i
+  // streng Offline-modus. Ikonet blir stående i tilstanden det allerede hadde.
+  if (isOfflineMode()) return;
+  const data = await hentAoMeldinger();
+  const total = totalAoMeldinger(data);
+  if (total <= 0) {
+    link.style.display = 'none';
+    return;
+  }
+  badge.textContent = total > 99 ? '99+' : String(total);
+  const label = t('main.ao_mail.aria_label', { n: total });
+  link.setAttribute('aria-label', label);
+  link.title = label;
+  link.style.display = 'flex';
 }
 
 function commitFromActivity() {
@@ -521,7 +537,7 @@ async function pollFellestur() {
     // midt på skjermen første gang dette oppdages, i tillegg til at banneret
     // forblir rødt resten av økta (se updateFellesturBanner()).
     if (erNyttAvsluttetVarsel) {
-      showToast(`🛑 ${fellesturAvsluttetAv} har avsluttet fellesturen og sender til AO — ikke registrer flere funn eller send selv`,
+      showToast(t('main.fellestur_finished_banner', { name: fellesturAvsluttetAv }),
         { raw: true, borderColor: '#ef4444', duration: 6000 });
     }
   }
@@ -654,8 +670,7 @@ function expandLocation() {
   const visDropdown = !erEtterregistreringsmodus();
   const baseSites = hentUfiltrerteLokaliteter();
   const hadCachedSites = !!(baseSites.length && dom.placeInput);
-  const hasPrivateForNonBird = appState.selectedSpeciesGroup !== '8' && getCachedPrivateSites().length > 0;
-  if (hadCachedSites || (hasPrivateForNonBird && dom.placeInput)) {
+  if (hadCachedSites) {
     appState.currentAoSites = setAoSiteSuggestions(
       baseSites,
       appState.currentPosition,
@@ -664,8 +679,7 @@ function expandLocation() {
       dom.placeInput,
       makeSetCurrentPlaceAndUpdate(),
       appState.currentAoSizeMeters,
-      appState.locationSortMode,
-      appState.selectedSpeciesGroup !== '8'
+      appState.locationSortMode
     );
     updateLocationTuningVisibility();
   }
@@ -691,7 +705,7 @@ function expandLocation() {
   // (den nullstiller alltid aoSitesEl aller først), altså når den ferske
   // bakgrunnsdataen faktisk er klar og lista tegnes på nytt.
   if (hadCachedSites && visDropdown && dom.locBtn && dom.aoSitesEl && gpsStøttet) {
-    dom.aoSitesEl.textContent = '🔄 Henter oppdaterte lokaliteter …';
+    dom.aoSitesEl.textContent = t('main.fetching_updated_sites');
     dom.aoSitesEl.style.display = 'block';
   }
 }
@@ -725,16 +739,15 @@ function varsleLokalitetValgt() {
 document.addEventListener('lokalitet:valgt', scrollToArtAntallRow);
 
 function makeSetCurrentPlaceAndUpdate() {
-  return (name, siteId = null, isMine = null) => {
+  return (name, siteId = null) => {
     avsluttEtterregistrering();
     appState.currentPlaceName = name;
     appState.currentPlaceId = siteId;
-    appState.currentPlaceIsMine = isMine === true || (isMine !== false && erIdEgenPrivat(siteId));
+    saveCurrentPlace(name, siteId);
     if (dom.placeInput) {
       dom.placeInput.value = name;
       dom.placeInput.dataset.autofilled = 'true';
     }
-    oppdaterPrivatLokalitetVarsel();
     updateSectionStates(appState, dom);
     collapseLocation();
     pulseSearchFieldAndFocus(appState, dom);
@@ -848,13 +861,11 @@ function handlePositionUpdate(position, sites, radiusUsed = appState.currentAoSi
     dom.placeInput,
     makeSetCurrentPlaceAndUpdate(),
     radiusForMerge,
-    appState.locationSortMode,
-    appState.selectedSpeciesGroup !== '8'
+    appState.locationSortMode
   );
   if (!isOfflineMode() && appState.currentAoSites && appState.currentAoSites.length > 0) {
     saveOpportunisticOfflineLocations(appState.currentAoSites).catch(() => {});
   }
-  oppdaterPrivatLokalitetVarsel();
   updateSectionStates(appState, dom);
   updateMapBtnVisibility();
   updateCreateSiteBtnVisibility(appState.currentPosition);
@@ -889,7 +900,7 @@ function setLocationSortMode(mode) {
   if (dom.locSortAvstandBtn) dom.locSortAvstandBtn.setAttribute('aria-checked', String(mode === 'avstand'));
 
   const baseSites = hentUfiltrerteLokaliteter();
-  if (baseSites.length || (appState.selectedSpeciesGroup !== '8' && getCachedPrivateSites().length)) {
+  if (baseSites.length) {
     appState.currentAoSites = setAoSiteSuggestions(
       baseSites,
       appState.currentPosition,
@@ -898,160 +909,8 @@ function setLocationSortMode(mode) {
       dom.placeInput,
       makeSetCurrentPlaceAndUpdate(),
       appState.currentAoSizeMeters,
-      appState.locationSortMode,
-      appState.selectedSpeciesGroup !== '8'
+      appState.locationSortMode
     );
-  }
-}
-
-let _birdAgeOptionsHtml = null;
-let _birdGenderOptionsHtml = null;
-
-async function oppdaterVerdilisterForArtsgruppe(groupId) {
-  try {
-    if (dom.ageSelect && _birdAgeOptionsHtml === null) {
-      _birdAgeOptionsHtml = dom.ageSelect.innerHTML;
-    }
-    if (dom.genderSelect && _birdGenderOptionsHtml === null) {
-      _birdGenderOptionsHtml = dom.genderSelect.innerHTML;
-    }
-    const prevActOpt = dom.activitySelect && dom.activitySelect.selectedIndex >= 0
-      ? dom.activitySelect.options[dom.activitySelect.selectedIndex]
-      : null;
-    const prevActNb = prevActOpt && prevActOpt.value !== ''
-      ? ((prevActOpt.dataset && prevActOpt.dataset.canonicalLabel) || activityBokmalName((prevActOpt.text || '').trim()))
-      : '';
-    const prevHadEmptyAct = !!(prevActOpt && prevActOpt.value === '' && dom.activitySelect.selectedIndex === 0);
-    const prevAge = dom.ageSelect ? dom.ageSelect.value : '';
-    const prevGender = dom.genderSelect ? dom.genderSelect.value : '';
-    const prevUnit = dom.unitSelect ? dom.unitSelect.value : '';
-    const prevMethod = dom.discoveryMethodSelect ? dom.discoveryMethodSelect.value : '';
-
-    if (dom.mammalFieldsRow) {
-      dom.mammalFieldsRow.style.display = groupId === '11' ? 'flex' : 'none';
-    }
-
-    const lister = await loadSpeciesGroupLists(groupId);
-    if (dom.activitySelect) {
-      dom.activitySelect.innerHTML = '';
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = t('index.common.not_specified');
-      dom.activitySelect.appendChild(noneOpt);
-      let restoredAct = false;
-      (lister.activities || []).forEach(a => {
-        const opt = document.createElement('option');
-        opt.value = a.value;
-        opt.dataset.canonicalLabel = a.label;
-        opt.textContent = activityDisplayName(a.label);
-        if (prevActNb && a.label === prevActNb) {
-          opt.selected = true;
-          restoredAct = true;
-        } else if (!prevActNb && !prevHadEmptyAct && a.selected) {
-          opt.selected = true;
-        }
-        dom.activitySelect.appendChild(opt);
-      });
-      if (prevHadEmptyAct && !restoredAct) {
-        dom.activitySelect.selectedIndex = 0;
-      }
-    }
-    if (dom.ageSelect) {
-      if (groupId === '11' && Array.isArray(lister.stages)) {
-        dom.ageSelect.innerHTML = '';
-        const noneOpt = document.createElement('option');
-        noneOpt.value = '';
-        noneOpt.textContent = t('index.common.not_specified');
-        dom.ageSelect.appendChild(noneOpt);
-        lister.stages.forEach(s => {
-          const opt = document.createElement('option');
-          // Kanonisk bokmål i value — AO-import (CSV og AO3) slår opp på norsk etikettnavn
-          opt.value = s.label;
-          opt.dataset.canonicalLabel = s.label;
-          opt.textContent = ageDisplayName(s.label);
-          dom.ageSelect.appendChild(opt);
-        });
-      } else if (groupId === '8' && _birdAgeOptionsHtml !== null) {
-        dom.ageSelect.innerHTML = _birdAgeOptionsHtml;
-        applyTranslations(dom.ageSelect);
-      }
-      if (prevAge && Array.from(dom.ageSelect.options).some(o => o.value === prevAge)) {
-        dom.ageSelect.value = prevAge;
-      }
-    }
-    if (dom.genderSelect) {
-      if (groupId === '11' && Array.isArray(lister.genders)) {
-        dom.genderSelect.innerHTML = '';
-        const noneOpt = document.createElement('option');
-        noneOpt.value = '';
-        noneOpt.textContent = t('index.common.not_specified');
-        dom.genderSelect.appendChild(noneOpt);
-        lister.genders.forEach(g => {
-          const opt = document.createElement('option');
-          // Kanonisk bokmål i value — AO-import (CSV og AO3) slår opp på norsk etikettnavn
-          opt.value = g.label;
-          opt.dataset.canonicalLabel = g.label;
-          opt.textContent = genderDisplayName(g.label);
-          dom.genderSelect.appendChild(opt);
-        });
-      } else if (groupId === '8' && _birdGenderOptionsHtml !== null) {
-        dom.genderSelect.innerHTML = _birdGenderOptionsHtml;
-        applyTranslations(dom.genderSelect);
-      }
-      if (prevGender && Array.from(dom.genderSelect.options).some(o => o.value === prevGender)) {
-        dom.genderSelect.value = prevGender;
-      }
-      syncPairGenderOption(
-        dom.genderSelect,
-        dom.countInput ? dom.countInput.value : '',
-        {
-          unknownCount: !!(dom.countUnknownCheckbox && dom.countUnknownCheckbox.checked),
-          hintEl: dom.genderPairHint,
-        }
-      );
-    }
-    if (dom.unitSelect) {
-      dom.unitSelect.innerHTML = '';
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = t('index.common.not_specified');
-      dom.unitSelect.appendChild(noneOpt);
-      if (groupId === '11' && Array.isArray(lister.units)) {
-        lister.units.forEach(u => {
-          const opt = document.createElement('option');
-          // Kanonisk bokmål i value — AO-import (CSV og AO3) slår opp på norsk etikettnavn
-          opt.value = u.label;
-          opt.dataset.canonicalLabel = u.label;
-          opt.textContent = unitDisplayName(u.label);
-          dom.unitSelect.appendChild(opt);
-        });
-        if (prevUnit && Array.from(dom.unitSelect.options).some(o => o.value === prevUnit)) {
-          dom.unitSelect.value = prevUnit;
-        }
-      }
-    }
-    if (dom.discoveryMethodSelect) {
-      dom.discoveryMethodSelect.innerHTML = '';
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = t('index.common.not_specified');
-      dom.discoveryMethodSelect.appendChild(noneOpt);
-      if (groupId === '11' && Array.isArray(lister.discoveryMethods)) {
-        lister.discoveryMethods.forEach(m => {
-          const opt = document.createElement('option');
-          // Kanonisk bokmål i value — AO-import (CSV og AO3) slår opp på norsk etikettnavn
-          opt.value = m.label;
-          opt.dataset.canonicalLabel = m.label;
-          opt.textContent = discoveryMethodDisplayName(m.label);
-          dom.discoveryMethodSelect.appendChild(opt);
-        });
-        if (prevMethod && Array.from(dom.discoveryMethodSelect.options).some(o => o.value === prevMethod)) {
-          dom.discoveryMethodSelect.value = prevMethod;
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('Kunne ikke laste verdilister for artsgruppe', groupId, e);
   }
 }
 
@@ -1061,129 +920,15 @@ function hentUfiltrerteLokaliteter() {
   return appState.currentAoSites || [];
 }
 
-function erIdEgenPrivat(siteId) {
-  if (siteId == null || siteId === '') return false;
-  const targetId = String(siteId);
-  const mineIds = new Set(getCachedPrivateSites().map(s => String(s.id)));
-  if (mineIds.has(targetId)) return true;
-  const alleKilder = [
-    ...(appState.currentAoSites || []),
-    ...(appState.unfilteredAoSites || []),
-    ...(appState.lastBboxSites || []),
-  ];
-  return alleKilder.some(s => s && s.isMine && s.id != null && String(s.id) === targetId);
-}
-
-function erValgtLokalitetPrivat() {
-  if (!appState.currentPlaceName) return false;
-  if (appState.currentPlaceIsMine) return true;
-  return erIdEgenPrivat(appState.currentPlaceId);
-}
-
-function oppdaterPrivatLokalitetVarsel() {
-  const notice = document.getElementById('private-site-notice');
-  if (!notice) return;
-  const kreverPrivat = appState.selectedSpeciesGroup !== '8';
-  notice.style.display = kreverPrivat && !erValgtLokalitetPrivat() ? 'block' : 'none';
-}
-
-function oppdaterArtsgruppeHeaderUI(gruppe) {
-  const erPattedyr = gruppe === '11';
-  const trigger = document.getElementById('species-group-trigger');
-  const icon = document.getElementById('species-group-icon');
-
-  if (icon) icon.textContent = erPattedyr ? '🦌' : '🦉';
-  if (trigger) {
-    trigger.classList.toggle('is-non-bird', erPattedyr);
-    trigger.setAttribute('aria-pressed', String(erPattedyr));
-    const groupName = erPattedyr ? t('index.species_group.mammals') : t('index.species_group.birds');
-    const nextGroupName = erPattedyr ? t('index.species_group.birds') : t('index.species_group.mammals');
-    trigger.title = t('index.species_group.trigger_title', { group: groupName, next: nextGroupName.toLowerCase() });
-    trigger.setAttribute('aria-label', t('index.species_group.trigger_aria', { group: groupName, next: nextGroupName.toLowerCase() }));
-  }
-}
-
-function oppdaterLokalitetslisteForArtsgruppe(gruppe = appState.selectedSpeciesGroup) {
-  const visDropdown = !erEtterregistreringsmodus();
-  const baseSites = hentUfiltrerteLokaliteter();
-  const onlyMine = gruppe !== '8';
-  if (!baseSites.length && !(onlyMine && getCachedPrivateSites().length)) {
-    if (onlyMine && dom.aoSitesDropdown) {
-      dom.aoSitesDropdown.innerHTML = '';
-      dom.aoSitesDropdown.style.display = 'none';
+function oppdaterFugleAktivitetsOversettelser() {
+  if (!dom.activitySelect) return;
+  Array.from(dom.activitySelect.options).forEach((opt) => {
+    if (opt.value === '') {
+      opt.textContent = t('index.common.not_specified');
+    } else if (opt.dataset && opt.dataset.canonicalLabel) {
+      opt.textContent = activityDisplayName(opt.dataset.canonicalLabel);
     }
-    return;
-  }
-  appState.currentAoSites = setAoSiteSuggestions(
-    baseSites,
-    appState.currentPosition,
-    visDropdown ? dom.aoSitesDropdown : null,
-    dom.aoSitesEl,
-    dom.placeInput,
-    makeSetCurrentPlaceAndUpdate(),
-    appState.currentAoSizeMeters,
-    appState.locationSortMode,
-    onlyMine
-  );
-  updateLocationTuningVisibility();
-}
-
-function setSpeciesGroup(groupId) {
-  const gruppe = String(groupId) === '11' ? '11' : '8';
-  if (appState.selectedSpeciesGroup === gruppe) return;
-  appState.selectedSpeciesGroup = gruppe;
-  saveSelectedSpeciesGroup(gruppe);
-  oppdaterArtsgruppeHeaderUI(gruppe);
-
-  // Nullstill valgt art ved bytte av gruppe
-  appState.selectedSpecies = null;
-  appState.currentResults = [];
-  appState.activeIndex = -1;
-  if (dom.input) {
-    dom.input.value = '';
-    dom.input.placeholder = gruppe === '11' ? t('index.search_placeholder_mammals') : t('index.search_placeholder');
-  }
-  if (dom.resultsEl) dom.resultsEl.innerHTML = '';
-
-  // Ikke-fugl kan bare rapporteres på egne private lokaliteter
-  let vistePrivatVarsel = false;
-  if (gruppe !== '8' && appState.currentPlaceName && !erValgtLokalitetPrivat()) {
-    appState.currentPlaceName = '';
-    appState.currentPlaceId = null;
-    appState.currentPlaceIsMine = false;
-    if (dom.placeInput) {
-      dom.placeInput.value = '';
-      dom.placeInput.dataset.autofilled = 'false';
-    }
-    expandLocation();
-    showToast(t('index.species_group.private_site_toast'), { borderColor: '#f59e0b', duration: 3000 });
-    vistePrivatVarsel = true;
-  }
-  if (!vistePrivatVarsel) {
-    const ikon = gruppe === '11' ? '🦌' : '🦉';
-    const navn = gruppe === '11' ? t('index.species_group.mammals') : t('index.species_group.birds');
-    showToast(`${ikon} ${navn}`, { raw: true, duration: 1400 });
-  }
-  oppdaterPrivatLokalitetVarsel();
-  oppdaterLokalitetslisteForArtsgruppe(gruppe);
-
-  // Hent egne private lokaliteter i bakgrunnen dersom cachen ikke er fylt ennå
-  if (gruppe !== '8' && !isOfflineMode()) {
-    ensureAoPrivateSites()
-      .then((ok) => {
-        if (!ok || appState.selectedSpeciesGroup === '8') return;
-        if (appState.currentPlaceId && erIdEgenPrivat(appState.currentPlaceId)) {
-          appState.currentPlaceIsMine = true;
-        }
-        oppdaterPrivatLokalitetVarsel();
-        oppdaterLokalitetslisteForArtsgruppe(appState.selectedSpeciesGroup);
-      })
-      .catch(() => {});
-  }
-
-  oppdaterVerdilisterForArtsgruppe(gruppe);
-  renderActivityPills(dom, commitFromActivity, gruppe);
-  updateSectionStates(appState, dom);
+  });
 }
 
 // ============================================================
@@ -1202,12 +947,6 @@ function setupEventListeners() {
     dom.locSortStandardBtn.setAttribute('aria-checked', String(appState.locationSortMode === 'standard'));
     dom.locSortStandardBtn.addEventListener('click', () => setLocationSortMode('standard'));
   }
-  const speciesGroupTrigger = document.getElementById('species-group-trigger');
-  if (speciesGroupTrigger) {
-    speciesGroupTrigger.addEventListener('click', () => {
-      setSpeciesGroup(appState.selectedSpeciesGroup === '11' ? '8' : '11');
-    });
-  }
   if (dom.locSortAvstandBtn) {
     dom.locSortAvstandBtn.setAttribute('aria-checked', String(appState.locationSortMode === 'avstand'));
     dom.locSortAvstandBtn.addEventListener('click', () => setLocationSortMode('avstand'));
@@ -1216,12 +955,28 @@ function setupEventListeners() {
   // Blyant i gruppeoverskrifta i ③: bytt aktiv lokalitet tilbake til den
   // gruppens sted, uten å måtte søke det opp på nytt. Observasjons-modulen
   // eier ikke appState, så den varsler hit via CustomEvent.
+  // «Legg til på alle obs» i medobs-modalen (index.html). Må gå via appState —
+  // en direkte skriving til localStorage ble overskrevet av neste saveState().
+  // Synkron: modalen leser `detail.antall` rett etter dispatch.
+  document.addEventListener('obs:medobs-alle', (e) => {
+    const nye = (e.detail && e.detail.coObservers) || [];
+    const obs = appState.observations;
+    if (nye.length === 0) return;
+    if (obs.length === 0) { alert(t('main.no_observations')); return; }
+    const navn = nye.map((it) => (it && typeof it === 'object' ? it.name : it)).join(', ');
+    if (!confirm(t('main.medobs_apply_all_confirm', { names: navn, n: obs.length }))) return;
+    obs.forEach((o) => { o.coObservers = leggTilMedobservatorer(o.coObservers, nye); });
+    saveState();
+    doRenderObservations();
+    e.detail.antall = obs.length;
+  });
+
   document.addEventListener('obs:bruk-lokalitet', (e) => {
     const placeName = (e.detail && e.detail.placeName || '').trim();
     if (!placeName) return;
     appState.currentPlaceName = placeName;
     appState.currentPlaceId = (e.detail && e.detail.placeId) || null;
-    appState.currentPlaceIsMine = erIdEgenPrivat(appState.currentPlaceId);
+    saveCurrentPlace(placeName, appState.currentPlaceId);
     if (dom.placeInput) {
       dom.placeInput.value = placeName;
       dom.placeInput.dataset.autofilled = 'true';
@@ -1231,7 +986,6 @@ function setupEventListeners() {
     // Vil man registrere et *nytt* besøk på samme sted, velger man lokaliteten
     // på vanlig måte i ① i stedet — da blir tida «nå».
     appState.etterregVisitKey = (e.detail && e.detail.visitKey) || null;
-    oppdaterPrivatLokalitetVarsel();
     updateSectionStates(appState, dom);
     collapseLocation();
     oppdaterEtterregMerke();
@@ -1264,14 +1018,22 @@ function setupEventListeners() {
   }
 
   if (dom.placeInput) {
+    // Debounces lagringen til localStorage (samme mønster som radiusHentTimer
+    // under) — uten den skriver hvert enkelt tastetrykk i et manuelt innslått
+    // stedsnavn synkront til disk.
+    let placeInputSaveTimer = null;
     dom.placeInput.addEventListener('input', () => {
       // Manuell redigering fjerner alltid ID — ID kjem berre frå dropdown-val
       avsluttEtterregistrering();
       appState.currentPlaceId = null;
-      appState.currentPlaceIsMine = false;
       dom.placeInput.dataset.autofilled = 'false';
       appState.currentPlaceName = dom.placeInput.value;
-      oppdaterPrivatLokalitetVarsel();
+      clearTimeout(placeInputSaveTimer);
+      const name = appState.currentPlaceName;
+      placeInputSaveTimer = setTimeout(() => {
+        if (name.trim()) saveCurrentPlace(name, null);
+        else clearCurrentPlace();
+      }, 400);
       updateSectionStates(appState, dom);
     });
   }
@@ -1329,8 +1091,6 @@ function setupEventListeners() {
       dom.activitySubmitBtn.disabled = true;
       dom.ageSelect.disabled = true;
       dom.genderSelect.disabled = true;
-      if (dom.unitSelect) dom.unitSelect.disabled = true;
-      if (dom.discoveryMethodSelect) dom.discoveryMethodSelect.disabled = true;
       // Denne handleren kjører etter listeneren over (samme event) som allerede
       // kalte updateSectionStates() med den GAMLE arten — sjeldenhetsboksen ville
       // ellers blitt hengende synlig for en art brukeren nettopp forlot.
@@ -1539,57 +1299,90 @@ async function init() {
     dom.placeInput.value = '';
     appState.currentPlaceName = '';
   }
-  appState.currentPlaceIsMine = erIdEgenPrivat(appState.currentPlaceId);
 
   // Sjekk om bruker har valgt lokalitet fra kartet
   const selectedLocation = localStorage.getItem('selectedLocation');
+  let pendingGroupEdit = null;
   if (selectedLocation) {
-    avsluttEtterregistrering();
-    appState.currentPlaceName = selectedLocation;
     const selectedLocationId = localStorage.getItem('selectedLocationId');
-    const selectedLocationIsMine = localStorage.getItem('selectedLocationIsMine');
-    appState.currentPlaceId = selectedLocationId ? parseInt(selectedLocationId, 10) || selectedLocationId : null;
-    appState.currentPlaceIsMine = selectedLocationIsMine === '1' || erIdEgenPrivat(appState.currentPlaceId);
-    if (dom.placeInput) {
-      dom.placeInput.value = selectedLocation;
-      dom.placeInput.dataset.autofilled = 'true';
+    let pendingGroupVisitKey = null;
+    try {
+      pendingGroupVisitKey = sessionStorage.getItem('pendingGroupEditVisitKey');
+      if (pendingGroupVisitKey) sessionStorage.removeItem('pendingGroupEditVisitKey');
+    } catch {
+      // sessionStorage utilgjengelig
+    }
+
+    if (pendingGroupVisitKey) {
+      pendingGroupEdit = {
+        visitKey: pendingGroupVisitKey,
+        name: selectedLocation,
+        id: selectedLocationId ? parseInt(selectedLocationId, 10) || selectedLocationId : null,
+      };
+    } else {
+      avsluttEtterregistrering();
+      appState.currentPlaceName = selectedLocation;
+      appState.currentPlaceId = selectedLocationId ? parseInt(selectedLocationId, 10) || selectedLocationId : null;
+      if (dom.placeInput) {
+        dom.placeInput.value = selectedLocation;
+        dom.placeInput.dataset.autofilled = 'true';
+      }
+      saveCurrentPlace(selectedLocation, appState.currentPlaceId);
     }
     localStorage.removeItem('selectedLocation');
     localStorage.removeItem('selectedLocationId');
     localStorage.removeItem('selectedLocationIsMine');
-  } else if (appState.selectedSpeciesGroup !== '8' && appState.currentPlaceName && !erValgtLokalitetPrivat()) {
-    // Ikke-fugl kan bare rapporteres på egne private lokaliteter — ikke ta med en
-    // offentlig lokalitet fra forrige fugleøkt ved oppstart.
-    appState.currentPlaceName = '';
-    appState.currentPlaceId = null;
-    appState.currentPlaceIsMine = false;
-    if (dom.placeInput) {
-      dom.placeInput.value = '';
-      dom.placeInput.dataset.autofilled = 'false';
+  } else {
+    // Ingen eksplisitt kartvalg akkurat nå — gjenopprett lokasjonen brukeren
+    // satt FØR en reload (Mac/PC uten GPS mister ellers valget ved hver
+    // Cmd+R, siden loadState() over kun kan gjette den fra siste lagrede
+    // OBSERVASJON). Kun fersk innenfor CURRENT_PLACE_TTL (storage.js) —
+    // en ukes gammel lokasjon skal ikke dukke opp uoppfordret.
+    //
+    // Bevisst prioritet: dette vinner over loadState() sin gjetning fra siste
+    // observasjon, selv om den gjetningen akkurat ble satt over. Det er selve
+    // poenget — den vanlige feilen er at gjetningen peker på et ELDRE sted enn
+    // det brukeren nettopp valgte, ikke omvendt. Kjent, akseptert bieffekt: er
+    // SISTE observasjons sted endret via redigeringsmodalen (ikke via et nytt
+    // lokasjonsvalg) siden forrige eksplisitte valg, og brukeren reloader
+    // innen TTL-vinduet UTEN å velge sted på nytt, vises det gamle valget i
+    // ① i stedet for det nettopp redigerte. Smalt og lavt i konsekvens
+    // (feilutfylt forslagsfelt, ikke feil i lagrede data) — ikke verdt
+    // kompleksiteten av en ekte "hva skjedde sist"-sammenligning for dette.
+    const gjeldende = loadCurrentPlace();
+    if (gjeldende) {
+      appState.currentPlaceName = gjeldende.placeName;
+      appState.currentPlaceId = gjeldende.placeId;
+      if (dom.placeInput) {
+        dom.placeInput.value = gjeldende.placeName;
+        dom.placeInput.dataset.autofilled = 'true';
+      }
     }
   }
 
-  oppdaterArtsgruppeHeaderUI(appState.selectedSpeciesGroup);
-  oppdaterPrivatLokalitetVarsel();
+  initArtsgruppeVelger({
+    currentGroupId: '8',
+    triggerBtn: document.getElementById('species-group-trigger'),
+    iconEl: document.getElementById('species-group-icon'),
+  }).catch(() => {});
 
   setupEventListeners();
 
   if (dom.placeInput && !autocompleteCleanup) {
     autocompleteCleanup = initAutocomplete(
       dom.placeInput,
-      (name, id, isMine) => {
+      (name, id) => {
         avsluttEtterregistrering();
         appState.currentPlaceName = name;
         appState.currentPlaceId = id;
-        appState.currentPlaceIsMine = Boolean(isMine) || erIdEgenPrivat(id);
+        saveCurrentPlace(name, id);
         dom.placeInput.dataset.autofilled = 'true';
-        oppdaterPrivatLokalitetVarsel();
         updateSectionStates(appState, dom);
         collapseLocation();
         varsleLokalitetValgt();
       },
       () => appState.currentPosition,
-      () => appState.selectedSpeciesGroup
+      () => '8'
     );
   }
 
@@ -1600,8 +1393,8 @@ async function init() {
     collapseLocation();
   }
 
-  // Hvis lokalitet ble valgt fra kart, sett fokus på art-feltet
-  if (selectedLocation) {
+  // Hvis lokalitet ble valgt fra kart for hovedskjemaet, sett fokus på art-feltet
+  if (selectedLocation && !pendingGroupEdit) {
     pulseSearchFieldAndFocus(appState, dom);
     varsleLokalitetValgt();
   }
@@ -1636,6 +1429,36 @@ async function init() {
 
   doRenderObservations();
 
+  if (pendingGroupEdit) {
+    const groupItems = appState.observations.filter(o => getObservationVisitKey(o) === pendingGroupEdit.visitKey);
+    if (groupItems.length > 0) {
+      let earliestMs = Infinity;
+      let latestMs = -Infinity;
+      groupItems.forEach((o) => {
+        const s = o.startDateTime ? new Date(o.startDateTime).getTime() : NaN;
+        const e = o.endDateTime ? new Date(o.endDateTime).getTime() : NaN;
+        if (!isNaN(s) && s < earliestMs) earliestMs = s;
+        if (!isNaN(e) && e > latestMs) latestMs = e;
+      });
+      const pad2 = n => String(n).padStart(2, '0');
+      const fmt = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      const defaultFra = earliestMs < Infinity ? fmt(new Date(earliestMs)) : '';
+      const defaultTil = latestMs > -Infinity ? fmt(new Date(latestMs)) : '';
+      const buttons = { exportBtn: dom.exportBtn, copyBtn: dom.copyBtn, copyOpenBtn: dom.copyOpenBtn, shareBtn: dom.shareBtn, clearBtn: dom.clearBtn, aoDirectBtn: dom.aoDirectBtn };
+      showGroupEditModal(
+        groupItems,
+        defaultFra,
+        defaultTil,
+        groupItems[0].placeName || '',
+        appState.observations,
+        dom.obsListEl,
+        buttons,
+        saveState,
+        { name: pendingGroupEdit.name, id: pendingGroupEdit.id },
+      );
+    }
+  }
+
   try {
     const activities = await loadActivities();
     const noneOpt = document.createElement('option');
@@ -1650,25 +1473,9 @@ async function init() {
       if (a.selected) opt.selected = true;
       dom.activitySelect.appendChild(opt);
     });
-    renderActivityPills(dom, commitFromActivity, appState.selectedSpeciesGroup);
-    if (appState.selectedSpeciesGroup !== '8') {
-      await oppdaterVerdilisterForArtsgruppe(appState.selectedSpeciesGroup);
-    }
+    renderActivityPills(dom, commitFromActivity, '8');
   } catch (e) {
     console.error('Kunne ikke laste aktiviteter:', e);
-  }
-
-  if (appState.selectedSpeciesGroup !== '8' && !isOfflineMode()) {
-    ensureAoPrivateSites()
-      .then((ok) => {
-        if (!ok || appState.selectedSpeciesGroup === '8') return;
-        if (appState.currentPlaceId && erIdEgenPrivat(appState.currentPlaceId)) {
-          appState.currentPlaceIsMine = true;
-        }
-        oppdaterPrivatLokalitetVarsel();
-        oppdaterLokalitetslisteForArtsgruppe(appState.selectedSpeciesGroup);
-      })
-      .catch(() => {});
   }
 
   logPageView();
@@ -1787,7 +1594,7 @@ function updateModeUI() {
   modePill.title = t('main.mode_pill.title');
 
   if (isAfterMode) {
-    if (modePillText) modePillText.textContent = 'Etterregistrering';
+    if (modePillText) modePillText.textContent = t('main.mode.after');
     modePill.className = 'pill mode-pill after-mode';
     modePill.setAttribute('aria-label', t('main.mode_pill.aria_after'));
     datetimeFields.style.display = 'block';
@@ -1820,7 +1627,7 @@ function updateModeUI() {
     const obsTimeToInput = document.getElementById('obs-time-to');
     if (obsTimeToInput) obsTimeToInput.value = ''; // Clear "til"-tid
   } else {
-    if (modePillText) modePillText.textContent = 'Felt';
+    if (modePillText) modePillText.textContent = t('main.mode.field');
     modePill.className = 'pill mode-pill field-mode';
     modePill.setAttribute('aria-label', t('main.mode_pill.aria_field'));
     datetimeFields.style.display = 'none';
@@ -1901,15 +1708,18 @@ export function updateOfflineModeUI() {
     }
   }
 
-  // Deaktiver "Fellestur", "Tidligere sendt" og "Mine delinger" i offline-modus
+  // Deaktiver "Fellestur", "Tidligere sendt", "Mine delinger" og
+  // "Artsobservasjoner" i offline-modus — alle fire krever nettverk mot AO
   const fellesturBtn = document.getElementById('fellestur-header-btn');
   const sendtBtn = document.getElementById('tidligere-sendt-link');
   const delingerBtn = document.getElementById('mine-delinger-link');
+  const artsobservasjonerBtn = document.getElementById('artsobservasjoner-nav-btn');
 
   [
     { el: fellesturBtn, navn: t('main.nav.fellestur') },
     { el: sendtBtn, navn: t('main.nav.sendt') },
     { el: delingerBtn, navn: t('main.nav.delinger') },
+    { el: artsobservasjonerBtn, navn: t('main.nav.artsobservasjoner') },
   ].forEach(({ el, navn }) => {
     if (!el) return;
     el.classList.toggle('is-offline-disabled', offline);
@@ -1927,7 +1737,11 @@ export function updateOfflineModeUI() {
  * og vis dialogen "Ikke tilgjengelig i offline-modus!".
  */
 function setupOfflineDisabledInterceptors() {
-  const intercept = (el, navn) => {
+  // `onAllowed` kjører i stedet for elementets egen standardoppførsel når
+  // IKKE offline — brukt av Artsobservasjoner-knappen under, som er en
+  // <button> uten href og derfor ikke har noen standardnavigasjon å falle
+  // tilbake på i det hele tatt.
+  const intercept = (el, navn, onAllowed) => {
     if (!el) return;
     el.addEventListener('click', (e) => {
       if (isOfflineMode()) {
@@ -1937,6 +1751,8 @@ function setupOfflineDisabledInterceptors() {
           t('main.offline_dialog.title'),
           t('main.offline_dialog.body', { navn })
         );
+      } else if (onAllowed) {
+        onAllowed();
       }
     });
   };
@@ -1944,6 +1760,9 @@ function setupOfflineDisabledInterceptors() {
   intercept(document.getElementById('fellestur-header-btn'), t('main.nav.fellestur'));
   intercept(document.getElementById('tidligere-sendt-link'), t('main.nav.sendt'));
   intercept(document.getElementById('mine-delinger-link'), t('main.nav.delinger'));
+  intercept(document.getElementById('artsobservasjoner-nav-btn'), t('main.nav.artsobservasjoner'), () => {
+    location.href = '/artsobservasjoner.html';
+  });
 }
 
 /**
@@ -1970,8 +1789,7 @@ function setupOfflineModeToggle() {
             dom.placeInput,
             makeSetCurrentPlaceAndUpdate(),
             appState.currentAoSizeMeters,
-            appState.locationSortMode,
-            appState.selectedSpeciesGroup !== '8'
+            appState.locationSortMode
           );
           updateLocationTuningVisibility();
         }
@@ -1999,8 +1817,7 @@ function setupOfflineModeToggle() {
             dom.placeInput,
             makeSetCurrentPlaceAndUpdate(),
             appState.currentAoSizeMeters,
-            appState.locationSortMode,
-            appState.selectedSpeciesGroup !== '8'
+            appState.locationSortMode
           );
           updateLocationTuningVisibility();
         }
@@ -2036,18 +1853,21 @@ document.addEventListener('i18n:language-changed', () => {
   updateModeUI();
   updateOfflineModeUI();
   updateMapBtnVisibility();
-  oppdaterArtsgruppeHeaderUI(appState.selectedSpeciesGroup);
   updateSectionStates(appState, dom);
-  oppdaterVerdilisterForArtsgruppe(appState.selectedSpeciesGroup);
-  renderActivityPills(dom, commitFromActivity, appState.selectedSpeciesGroup);
+  oppdaterFugleAktivitetsOversettelser();
+  renderActivityPills(dom, commitFromActivity, '8');
 });
 
 // Gjenopprettet fra bfcache (tilbake-knappen) eller vanlig navigasjon —
 // les innlogging og nettverksmodus på nytt så badge og modusvelger aldri er utdatert.
 window.addEventListener('pageshow', () => {
-  updateAoDirectVisibility();
+  renderAoDirectVisibility();
   updateOfflineModeUI();
   syncNetworkModeToServiceWorker(getNetworkMode()).catch(() => {});
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') renderAoDirectVisibility();
 });
 
 window.addEventListener('network_mode_changed', () => {
@@ -2055,6 +1875,9 @@ window.addEventListener('network_mode_changed', () => {
 });
 
 window.addEventListener('storage', (e) => {
+  if (!e || !e.key || ['ao_username', 'ao_password', 'ao_tokens'].includes(e.key)) {
+    renderAoDirectVisibility();
+  }
   if (!e || !e.key || e.key === 'network_mode_v1' || e.key === 'offline_mode_v1') {
     updateOfflineModeUI();
   }
@@ -2081,9 +1904,7 @@ window.addEventListener('DOMContentLoaded', () => {
       .then((offlineSites) => {
         if (offlineSites && offlineSites.length > 0 && (!appState.currentAoSites || appState.currentAoSites.length === 0)) {
           appState.unfilteredAoSites = offlineSites;
-          appState.currentAoSites = appState.selectedSpeciesGroup !== '8'
-            ? offlineSites.filter(s => s && s.isMine)
-            : offlineSites;
+          appState.currentAoSites = offlineSites;
         }
       })
       .catch(() => {});

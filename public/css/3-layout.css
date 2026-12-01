@@ -92,7 +92,7 @@ header {
   .app-header .mode-pill {
     margin-left: 0;
     min-width: 44px;
-    min-height: 44px;
+    min-height: 38px;
     padding: 3px 6px;
     justify-content: center;
     font-size: 0.75rem !important;
@@ -110,7 +110,7 @@ header {
      lett å treffe i felt — også i full form, der den ellers blir 30 px høy og
      står midtstilt i en 44 px rad. */
   .app-header #offline-mode-toggle {
-    min-height: 44px;
+    min-height: 38px;
   }
 
   .header-actions {
@@ -118,7 +118,7 @@ header {
     gap: var(--space-xs);
   }
 
-  .header-actions > a:not(.ao-status-dot) {
+  .header-actions > a:not(.ao-status-dot):not(.header-mail-link) {
     display: none !important; /* De eksisterende ikonlenkene har inline display. */
   }
 
@@ -130,8 +130,17 @@ header {
     display: flex;
     align-items: center;
     justify-content: center;
+    min-width: 38px;
+    min-height: 38px;
+  }
+
+  /* Meldings-hintet er unntatt fra skjulingen over (synlig i felt er hele
+     poenget, se index.html), men trenger samme utvidede trykkflate som
+     kontolenka når det faktisk vises. */
+  .app-header .header-mail-link {
     min-width: 44px;
     min-height: 44px;
+    justify-content: center;
   }
 
   /* Toppraden trappes ned i trinn av tilpassHeader() i header-plass.js, som
@@ -233,10 +242,26 @@ header {
 .header-menu-links > :not([hidden]) {
   display: flex;
   align-items: center;
+  gap: var(--space-sm);
   min-height: 44px;
   padding: 0 var(--space-md);
   border-radius: var(--radius-sm);
   color: var(--color-text);
+}
+
+.header-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  flex-shrink: 0;
+  font-size: 1.15rem;
+  line-height: 1;
+  color: var(--color-muted);
+}
+
+.header-menu-links > :not([hidden]):hover .header-menu-icon {
+  color: currentColor;
 }
 
 .header-menu-links > button {

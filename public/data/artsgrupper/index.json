@@ -1,0 +1,40 @@
+{
+  "defaultGroupId": "8",
+  "groups": [
+    {
+      "id": "8",
+      "nameNb": "Fugler",
+      "nameNn": "Fuglar",
+      "icon": "🦉",
+      "enabled": true,
+      "requiresPrivateSite": false,
+      "hasOfflineSpecies": true,
+      "csvTemplate": "bird",
+      "listsFile": "/data/activities.json",
+      "defaultPills": [
+        { "label": "Stasjonær", "value": "23" },
+        { "label": "Overflygende", "value": "24" },
+        { "label": "Næringssøkende", "value": "25" },
+        { "label": "Syngende", "value": "26" }
+      ]
+    },
+    {
+      "id": "11",
+      "nameNb": "Pattedyr",
+      "nameNn": "Pattedyr",
+      "icon": "🦌",
+      "enabled": true,
+      "requiresPrivateSite": true,
+      "hasOfflineSpecies": false,
+      "csvTemplate": "standard",
+      "listsFile": "/data/artsgrupper/gruppe_11.json",
+      "defaultPills": [
+        { "label": "Stasjonær", "value": "23" },
+        { "label": "Næringssøkende", "value": "25" },
+        { "label": "Spor", "value": "61" },
+        { "label": "Ekskrementer", "value": "62" },
+        { "label": "Død", "value": "74" }
+      ]
+    }
+  ]
+}

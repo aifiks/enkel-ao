@@ -6,7 +6,8 @@ import { getNetworkMode, getAllOfflineLocations } from './offline-db.js';
 import { haversine } from './utils.js';
 import { kontoKontekst, sammeKontoKontekst } from './arbeidsliste-sesjon.js';
 // Versjonert import: hard avhengighet til en navngitt eksport.
-import { ensureAoPrivateSites, getCachedPrivateSites, hasFreshPrivateSitesCache, loggInnMedLagretLegitimasjon, oppdaterAoTokensFraRespons } from './api.js?v=v1.61.0';
+import { ensureAoPrivateSites, getCachedPrivateSites, hasFreshPrivateSitesCache, loggInnMedLagretLegitimasjon, oppdaterAoTokensFraRespons } from './api.js?v=v1.66.0';
+import { t } from './i18n.js?v=v1.66.0';
 
 // Serveren kan ikke lenger fornye en sesjon på brukernavn alene — passordet er
 // bundet til logintokenet (v1.60.18), og rader lagret før bindingen er fjernet.
@@ -249,7 +250,7 @@ export function initAutocomplete(placeInput, onSelect, getPosition = null, getSp
           if (data.auth_expired) fornyInnloggingEnGang();
           const hint = document.createElement('div');
           hint.style.cssText = 'padding: 8px 12px; font-size: 0.75em; color: var(--muted); border-top: 1px solid var(--border);';
-          hint.innerHTML = '💡 <a href="/profil.html#ao-username" style="color: inherit; text-decoration: underline;">Logg inn</a> for flere lokaliteter';
+          hint.innerHTML = t('autocomplete.login_for_more');
           dropdown.appendChild(hint);
         }
       } else if (!privateLokaliteterHentet && (data.auth_expired || data.not_logged_in)) {
@@ -260,9 +261,7 @@ export function initAutocomplete(placeInput, onSelect, getPosition = null, getSp
             color: var(--muted);
             font-size: 0.85em;
           ">
-            ${onlyPrivate
-              ? 'Ingen egne private lokaliteter funnet. <a href="/profil.html#ao-username" style="color: inherit; text-decoration: underline;">Logg inn</a> for å finne dine private lokaliteter.'
-              : 'Ingen treff. <a href="/profil.html#ao-username" style="color: inherit; text-decoration: underline;">Logg inn</a> for å søke i alle AO-lokaliteter.'}
+            ${onlyPrivate ? t('autocomplete.no_own_private') : t('autocomplete.no_hits_login')}
           </div>
         `;
         dropdown.style.display = 'block';

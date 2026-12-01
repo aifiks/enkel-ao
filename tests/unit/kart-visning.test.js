@@ -16,14 +16,16 @@ import {
   lesLagretVisning,
   nesteVisning,
   tilLagretVerdi,
+  visLinjer,
   visLokaliteter,
   visNavn,
 } from '../../public/js/kart-visning.js';
 
 describe('nesteVisning', () => {
-  it('går Alt → Skjul navn → Skjul alt → Alt', () => {
+  it('går Alt → Skjul navn → Skjul linjer → Skjul alt → Alt', () => {
     expect(nesteVisning('alt')).toBe('kun-pins');
-    expect(nesteVisning('kun-pins')).toBe('ingen');
+    expect(nesteVisning('kun-pins')).toBe('uten-linjer');
+    expect(nesteVisning('uten-linjer')).toBe('ingen');
     expect(nesteVisning('ingen')).toBe('alt');
   });
 
@@ -43,7 +45,8 @@ describe('nesteVisning', () => {
 describe('knappetekst', () => {
   it('beskriver hva neste trykk gjør', () => {
     expect(knappetekst('alt')).toContain('Skjul navn');
-    expect(knappetekst('kun-pins')).toContain('Skjul alt');
+    expect(knappetekst('kun-pins')).toContain('Skjul linjer');
+    expect(knappetekst('uten-linjer')).toContain('Skjul alt');
     expect(knappetekst('ingen')).toContain('Vis alt');
   });
 
@@ -61,7 +64,8 @@ describe('knappetekst', () => {
 describe('knappetittel', () => {
   it('lover det samme som knappeteksten i hver tilstand', () => {
     expect(knappetittel('alt')).toMatch(/[Ss]kjul navn/);
-    expect(knappetittel('kun-pins')).toMatch(/[Ss]kjul alle/);
+    expect(knappetittel('kun-pins')).toMatch(/[Ss]kjul stiplede linjer/);
+    expect(knappetittel('uten-linjer')).toMatch(/[Ss]kjul alle/);
     // Det var denne som motsa seg selv med en fast tittel: her VISER neste trykk
     expect(knappetittel('ingen')).toMatch(/[Vv]is/);
     expect(knappetittel('ingen')).not.toMatch(/[Ss]kjul/);
@@ -74,25 +78,35 @@ describe('knappetittel', () => {
 
   it('bruker nynorsk når lang er nn', () => {
     expect(knappetittel('alt', 'nn')).toBe('Skjul namna på lokalitetane');
+    expect(knappetittel('kun-pins', 'nn')).toBe('Skjul stipla linjer mellom super- og underlokalitetar');
   });
 });
 
-describe('visNavn / visLokaliteter', () => {
+describe('visLinjer / visNavn / visLokaliteter', () => {
+  it('viser stiplede linjer i alt- og kun-pins-tilstanden', () => {
+    expect(visLinjer('alt')).toBe(true);
+    expect(visLinjer('kun-pins')).toBe(true);
+    expect(visLinjer('uten-linjer')).toBe(false);
+    expect(visLinjer('ingen')).toBe(false);
+  });
+
   it('viser navn kun i alt-tilstanden', () => {
     expect(visNavn('alt')).toBe(true);
     expect(visNavn('kun-pins')).toBe(false);
+    expect(visNavn('uten-linjer')).toBe(false);
     expect(visNavn('ingen')).toBe(false);
   });
 
   it('tegner lokaliteter i alle tilstander unntatt ingen', () => {
     expect(visLokaliteter('alt')).toBe(true);
+    expect(visLokaliteter('uten-linjer')).toBe(true);
     expect(visLokaliteter('kun-pins')).toBe(true);
     expect(visLokaliteter('ingen')).toBe(false);
   });
 
-  it('navn kan aldri være synlige uten at lokalitetene er tegnet', () => {
+  it('navn og linjer kan aldri være synlige uten at lokalitetene er tegnet', () => {
     VISNINGER.forEach((v) => {
-      if (visNavn(v)) expect(visLokaliteter(v)).toBe(true);
+      if (visNavn(v) || visLinjer(v)) expect(visLokaliteter(v)).toBe(true);
     });
   });
 });
@@ -100,6 +114,7 @@ describe('visNavn / visLokaliteter', () => {
 describe('lagring', () => {
   it('leser den gamle to-tilstands-nøkkelen bakoverkompatibelt', () => {
     expect(lesLagretVisning('0')).toBe('kun-pins');
+    expect(lesLagretVisning('uten-linjer')).toBe('uten-linjer');
     expect(lesLagretVisning('1')).toBe('alt');
     expect(lesLagretVisning(null)).toBe('alt');
   });
@@ -107,11 +122,12 @@ describe('lagring', () => {
   it('lagrer aldri ingen — kartet skal ikke åpne tomt neste gang', () => {
     expect(tilLagretVerdi('ingen')).toBeNull();
     expect(tilLagretVerdi('alt')).toBe('1');
+    expect(tilLagretVerdi('uten-linjer')).toBe('uten-linjer');
     expect(tilLagretVerdi('kun-pins')).toBe('0');
   });
 
-  it('er rundturssikker for de to lagrede tilstandene', () => {
-    ['alt', 'kun-pins'].forEach((v) => {
+  it('er rundturssikker for de lagrede tilstandene', () => {
+    ['alt', 'uten-linjer', 'kun-pins'].forEach((v) => {
       expect(lesLagretVisning(tilLagretVerdi(v))).toBe(v);
     });
   });

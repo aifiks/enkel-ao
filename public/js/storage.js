@@ -3,9 +3,10 @@
  */
 import { hentAktivFellestur } from './fellestur-client.js';
 import { lastSpeil, lagreSpeilOgSynk, hentTurMedobservatorer } from './fellestur-sync.js';
-import { translateDedicatedSubspeciesToNynorsk } from './species-matcher.js?v=v1.61.0';
+import { translateDedicatedSubspeciesToNynorsk } from './species-matcher.js?v=v1.66.0';
 import { aktivInnhentetListe, lagreEndringerIInnhentetListe, lesInnhentetListe } from './arbeidsliste-lokal.js';
-import { getLanguage, setLanguage, isNynorsk, getDictionary } from './i18n.js?v=v1.61.0';
+import { getLanguage, setLanguage, isNynorsk, getDictionary } from './i18n.js?v=v1.66.0';
+import { isOfflineMode } from './offline-db.js?v=v1.66.0';
 
 export { isNynorsk };
 
@@ -17,6 +18,7 @@ const SENT_KEY = 'sent_observations_v1';
 const LOCATION_SORT_KEY = 'location_sort_mode_v1';
 const AO_DIRECT_AUTO_CLEAR_KEY = 'ao_direct_auto_clear_v1';
 export const LAST_KNOWN_POSITION_KEY = 'ao_last_known_position_v1';
+const CURRENT_PLACE_KEY = 'current_place_v1';
 
 /**
  * Teknisk beskrivelse av siste feilede saveObservations()-kall (f.eks.
@@ -74,16 +76,184 @@ export function loadMedobs() {
   }
 }
 
+function _writeMedobsLocal(list) {
+  window.localStorage.setItem(MEDOBS_KEY, JSON.stringify({ date: todayStr(), list }));
+}
+
 /**
  * Lagre medobservatører til localStorage med dagens dato.
  * @param {Array} list - Liste med medobservatører
  */
 export function saveMedobs(list) {
   try {
-    window.localStorage.setItem(MEDOBS_KEY, JSON.stringify({ date: todayStr(), list }));
+    _writeMedobsLocal(list);
+    syncMedobsToServer(list);
   } catch (e) {
     console.warn('Kunne ikke lagre medobservatører', e);
   }
+}
+
+// Serverbackup av medobs-lista, nøklet på AO-brukernavn — se src/medobs_store.py
+// og public/medobs.html sin egen (identiske) syncToServer(). De fleste bygger
+// lista nettopp HER, via coobserver-picker.js i felt, ikke ved å besøke
+// /medobs.html — uten denne synken ville backupen aldri truffet den brukeren
+// som faktisk trenger den. Debounced og fire-and-forget: en mislykket backup
+// skal aldri kunne forstyrre selve registreringen. I streng Offline-modus
+// gjøres det bevisst ALDRI noe nettverkskall herfra (appens eget løfte, se
+// offline-db.js) — lista lagres fortsatt lokalt, den blir bare liggende usynket
+// til brukeren går ut av Offline-modus igjen.
+//
+// Lista merkes «usynket» (MEDOBS_USYNKET_KEY = brukernavnet) til serveren har
+// bekreftet lagringen. Da vet refreshMedobsFromServer() at den lokale lista er
+// nyere — en endring gjort offline/uten nett ble ellers overskrevet av serverens
+// eldre liste neste gang medobs-vinduet ble åpnet (funnet 25.11.2026).
+const MEDOBS_USYNKET_KEY = 'medobs_usynket_v1';
+let _medobsSyncDebounce = null;
+function syncMedobsToServer(list) {
+  const username = (window.localStorage.getItem('ao_username') || '').trim();
+  if (!username) return;
+  try { window.localStorage.setItem(MEDOBS_USYNKET_KEY, username); } catch { /* ingen lagring */ }
+  if (isOfflineMode()) return;
+  clearTimeout(_medobsSyncDebounce);
+  _medobsSyncDebounce = setTimeout(() => {
+    _medobsSyncDebounce = null;
+    fetch('/api/medobs-save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, list }),
+    })
+      .then((resp) => {
+        // Bare når ingen nyere endring venter på tur — ellers er lista fortsatt usynket.
+        if (resp.ok && _medobsSyncDebounce === null) {
+          try { window.localStorage.removeItem(MEDOBS_USYNKET_KEY); } catch { /* ingen lagring */ }
+        }
+      })
+      .catch(() => {});
+  }, 800);
+}
+
+// Gjenoppretting fra server — den andre halvdelen av synken. Kjøres automatisk
+// én gang når storage.js først lastes på en side (modulen er en singleton per
+// sidelast, så dette treffer uansett hvilken av de tre medobs-brukerne — index.html
+// sin modal, coobserver-picker.js, eller /medobs.html — som laster inn modulen først).
+// KUN når localStorage er tom (fersk installasjon/ny enhet) OG et AO-brukernavn
+// finnes — ellers ville dette vært en ekte multi-enhet-synk med konfliktrisiko,
+// noe denne featuren bevisst IKKE er (se CLAUDE.md). Varsler ferdige lyttere via
+// CustomEvent('medobs:restored') siden gjenopprettingen er asynkron og kan bli
+// ferdig etter at en liste allerede er tegnet tom på skjermen.
+let _medobsRestoreAttempted = false;
+export function ensureMedobsRestored() {
+  if (_medobsRestoreAttempted) return;
+  _medobsRestoreAttempted = true;
+  try {
+    if (isOfflineMode()) return;
+    if (window.localStorage.getItem(MEDOBS_KEY)) return;
+    const username = (window.localStorage.getItem('ao_username') || '').trim();
+    if (!username) return;
+    fetch('/api/medobs-load', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        const list = Array.isArray(data && data.list) ? data.list : [];
+        if (list.length === 0) return;
+        // Noen kan ha rukket å lagre noe lokalt mens kallet pågikk — ikke overskriv det.
+        if (window.localStorage.getItem(MEDOBS_KEY)) return;
+        // «Aktiv» gjenopprettes bevisst IKKE: det er dagens valg på DENNE enheten,
+        // og serverens flagg kan være fra en tidligere dag (se refreshMedobsFromServer).
+        _writeMedobsLocal(list.map((it) => ({ name: it.name || '', alias: it.alias || '', active: false })));
+        document.dispatchEvent(new CustomEvent('medobs:restored'));
+      })
+      .catch(() => {});
+  } catch (e) {
+    console.warn('Kunne ikke gjenopprette medobservatører fra server', e);
+  }
+}
+
+ensureMedobsRestored();
+
+function _normalizeMedobsForCompare(list) {
+  return JSON.stringify((list || []).map((it) => ({
+    name: it.name || '', alias: it.alias || '',
+  })));
+}
+
+/**
+ * Hent nyeste medobs-liste fra server og bruk den LOKALT hvis den faktisk er
+ * annerledes enn det som allerede ligger i localStorage. I motsetning til
+ * ensureMedobsRestored() (kun fersk/tom installasjon) kjøres denne hver gang
+ * noen eksplisitt ÅPNER medobs-modalen — svaret på «sjekker den serveren ved
+ * åpning?» skal være ja, ikke bare ved reinstallering.
+ *
+ * Bevisst siste-skriver-vinner, ingen ekte konfliktløsning (se CLAUDE.md): et
+ * annet nettbrett kan ha en nyere liste, og den vinner da over det som står
+ * lokalt her. Lite praktisk risiko — det er navn på folk, lett å legge til på
+ * nytt — og et bevisst enklere valg enn en full synk-protokoll.
+ *
+ * @returns {Promise<boolean>} true hvis lista faktisk ble oppdatert (kall-stedet
+ *   bør da tegne den på nytt), false ved uendret/offline/feil/ikke innlogget.
+ */
+export async function refreshMedobsFromServer() {
+  if (isOfflineMode()) return false;
+  const username = (window.localStorage.getItem('ao_username') || '').trim();
+  if (!username) return false;
+  // Lokale endringer serveren ikke har bekreftet, er nyere: send dem i stedet for å hente.
+  if (window.localStorage.getItem(MEDOBS_USYNKET_KEY) === username) {
+    syncMedobsToServer(loadMedobs());
+    return false;
+  }
+  try {
+    const resp = await fetch('/api/medobs-load', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json();
+    const serverList = Array.isArray(data && data.list) ? data.list : [];
+    if (serverList.length === 0) return false;
+
+    // Serveren eier navn, alias og rekkefølge — ALDRI «aktiv». Flagget er dagens
+    // valg på denne enheten: serveren beholder gårsdagens `active: true`, mens
+    // loadMedobs() nullstiller det ved ny dag. Ble serverens flagg tatt inn her,
+    // ble gårsdagens medobservatører aktive igjen hver gang modalen ble åpnet, og
+    // et ferskt kryss kunne overskrives av en server-lagring som ennå ikke var
+    // sendt (800 ms debounce). Lokalt flagg beholdes derfor per navn.
+    const lokal = loadMedobs();
+    const lokaltAktiv = new Set(lokal.filter((it) => it && it.active).map((it) => it.name));
+    const normalizedServer = serverList.map((it) => ({
+      name: it.name || '', alias: it.alias || '', active: lokaltAktiv.has(it.name || ''),
+    }));
+    if (_normalizeMedobsForCompare(normalizedServer) === _normalizeMedobsForCompare(lokal)) return false;
+
+    _writeMedobsLocal(normalizedServer);
+    return true;
+  } catch (e) {
+    console.warn('Kunne ikke hente medobservatører fra server', e);
+    return false;
+  }
+}
+
+/**
+ * Legg medobservatører til på én observasjon uten å fjerne dem som står der.
+ * Brukt av «Legg til på alle obs» i medobs-modalen. Tidligere overskrev knappen
+ * hele lista, og mistet dermed både andre medobservatører og aliaset.
+ * @param {Array} eksisterende - obs.coObservers (strenger eller {name, alias}, gjerne med '')
+ * @param {Array} nye - strenger eller {name, alias}
+ * @returns {Array} 10 plasser, tomme som ''
+ */
+export function leggTilMedobservatorer(eksisterende, nye) {
+  const navnPaa = (it) => (it && typeof it === 'object' ? it.name : it) || '';
+  const res = (Array.isArray(eksisterende) ? eksisterende : []).filter((it) => navnPaa(it));
+  const har = new Set(res.map(navnPaa));
+  (nye || []).forEach((it) => {
+    const navn = navnPaa(it);
+    if (navn && !har.has(navn) && res.length < 10) { res.push(it); har.add(navn); }
+  });
+  while (res.length < 10) res.push('');
+  return res.slice(0, 10);
 }
 
 /**
@@ -774,7 +944,10 @@ export const DEFAULT_MAMMAL_ACTIVITY_PILLS = [
 ];
 
 function activityPillsKey(speciesGroup = '8') {
-  return String(speciesGroup || '8') === '11' ? ACTIVITY_PILLS_MAMMALS_KEY : ACTIVITY_PILLS_KEY;
+  const gid = String(speciesGroup || '8').trim();
+  if (gid === '8') return ACTIVITY_PILLS_KEY;
+  if (gid === '11') return ACTIVITY_PILLS_MAMMALS_KEY;
+  return `activityPills_group_${gid}_v1`;
 }
 
 /**
@@ -802,13 +975,14 @@ export function saveActivityPills(pills, speciesGroup = '8') {
 
 /**
  * Last konfigurasjon av aktivitetspills
- * @param {string|number} [speciesGroup='8'] - Artsgruppe ('8' = fugl, '11' = pattedyr)
+ * @param {string|number} [speciesGroup='8'] - Artsgruppe-ID ('8' = fugl, '11' = pattedyr, m.fl.)
+ * @param {Array<{label: string, value: string}>|null} [fallbackPills=null] - Standardpiller fra index.json for andre grupper
  * @returns {Array<{label: string, value: string, short?: string}>}
  */
-export function loadActivityPills(speciesGroup = '8') {
-  const erPattedyr = String(speciesGroup || '8') === '11';
+export function loadActivityPills(speciesGroup = '8', fallbackPills = null) {
+  const gid = String(speciesGroup || '8').trim();
   try {
-    const raw = localStorage.getItem(activityPillsKey(speciesGroup));
+    const raw = localStorage.getItem(activityPillsKey(gid));
     if (raw) {
       const config = JSON.parse(raw);
       if (config.version === 1 && Array.isArray(config.pills)) {
@@ -819,8 +993,13 @@ export function loadActivityPills(speciesGroup = '8') {
     console.warn('Kunne ikke laste aktivitetspills', e);
   }
 
-  if (erPattedyr) {
-    return DEFAULT_MAMMAL_ACTIVITY_PILLS.map(p => ({ ...p }));
+  if (gid === '11') {
+    return (Array.isArray(fallbackPills) && fallbackPills.length ? fallbackPills : DEFAULT_MAMMAL_ACTIVITY_PILLS)
+      .map(p => ({ ...p }));
+  }
+
+  if (gid !== '8') {
+    return Array.isArray(fallbackPills) ? fallbackPills.map(p => ({ ...p })) : [];
   }
 
   // Migrer fra gammelt system (kun fugl)
@@ -884,6 +1063,27 @@ export function saveLastKnownPosition(pos) {
 }
 
 /**
+ * Fjern lagret brukerposisjon når brukeren nekter posisjonstilgang i nettleseren,
+ * slik at gammel posisjon ikke blir stående og ser ut som fersk GPS.
+ */
+export function clearLastKnownPosition() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(LAST_KNOWN_POSITION_KEY);
+  } catch (_) {}
+  try {
+    const rawMapData = window.localStorage.getItem('mapData');
+    if (rawMapData) {
+      const parsed = JSON.parse(rawMapData);
+      if (parsed && parsed.userPosition) {
+        delete parsed.userPosition;
+        window.localStorage.setItem('mapData', JSON.stringify(parsed));
+      }
+    }
+  } catch (_) {}
+}
+
+/**
  * Hent siste kjente brukerposisjon fra localStorage.
  * Returnerer null dersom ingen gyldig posisjon er lagret.
  * @returns {{lat: number, lon: number, accuracy: number|null, timestamp: number|null}|null}
@@ -933,5 +1133,125 @@ export function loadLastKnownPosition() {
   } catch (_) {}
 
   return null;
+}
+
+// Hvor lenge en lagret "gjeldende lokasjon" regnes som fersk (se
+// saveCurrentPlace/loadCurrentPlace). Lang nok til å dekke en vanlig økt i
+// felt med et par refresher innimellom, kort nok til at en lokasjon fra en
+// tidligere feltdag ikke dukker opp uoppfordret neste gang appen åpnes.
+export const CURRENT_PLACE_TTL = 6 * 60 * 60 * 1000; // 6 timer
+
+/**
+ * Lagre hvilken lokasjon brukeren har valgt akkurat nå, uavhengig av om det
+ * allerede ligger en observasjon på den i arbeidslista.
+ *
+ * Uten dette finnes `currentPlaceName`/`currentPlaceId` i main.js kun i
+ * minnet — en reload (vanlig på Mac, uten GPS, der lokasjon ofte må velges
+ * manuelt) mistet da valget helt frem til brukeren hadde lagt til minst én
+ * observasjon, siden den gamle gjenopprettingen bare leste placeName/placeId
+ * fra SISTE lagrede observasjon.
+ * @param {string} placeName
+ * @param {string|number|null} placeId
+ * @returns {boolean}
+ */
+export function saveCurrentPlace(placeName, placeId = null) {
+  const name = typeof placeName === 'string' ? placeName.trim() : '';
+  if (!name) return false;
+
+  try {
+    const payload = { placeName: name, placeId: placeId ?? null, timestamp: Date.now() };
+    window.localStorage.setItem(CURRENT_PLACE_KEY, JSON.stringify(payload));
+    return true;
+  } catch (e) {
+    console.warn('Kunne ikke lagre gjeldende lokasjon til localStorage', e);
+    return false;
+  }
+}
+
+/**
+ * Fjern lagret "gjeldende lokasjon" (brukeren har tømt/byttet bort den aktivt).
+ */
+export function clearCurrentPlace() {
+  try {
+    window.localStorage.removeItem(CURRENT_PLACE_KEY);
+  } catch (_) {}
+}
+
+/**
+ * Hent sist lagrede "gjeldende lokasjon", eller null hvis ingen finnes eller
+ * den er eldre enn CURRENT_PLACE_TTL.
+ * @returns {{placeName: string, placeId: string|number|null}|null}
+ */
+export function loadCurrentPlace() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+
+  try {
+    const raw = window.localStorage.getItem(CURRENT_PLACE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const name = typeof parsed.placeName === 'string' ? parsed.placeName.trim() : '';
+    if (!name) return null;
+    if (typeof parsed.timestamp !== 'number' || Date.now() - parsed.timestamp > CURRENT_PLACE_TTL) return null;
+    return { placeName: name, placeId: parsed.placeId ?? null };
+  } catch (e) {
+    console.warn('Kunne ikke lese gjeldende lokasjon fra localStorage', e);
+    return null;
+  }
+}
+
+const CURRENT_PRIVATE_PLACE_KEY = 'current_private_place_v1';
+
+/**
+ * Lagre valgt privat lokalitet for ikke-fugl-artsgrupper.
+ * Holdes adskilt fra fuglelokaliteten (current_place_v1) slik at veksling
+ * mellom fugl og andre artsgrupper aldri overskriver fuglelokaliteten.
+ * @param {string} placeName
+ * @param {string|number|null} placeId
+ * @returns {boolean}
+ */
+export function saveCurrentPrivatePlace(placeName, placeId = null) {
+  const name = typeof placeName === 'string' ? placeName.trim() : '';
+  if (!name) return false;
+
+  try {
+    const payload = { placeName: name, placeId: placeId ?? null, timestamp: Date.now() };
+    window.localStorage.setItem(CURRENT_PRIVATE_PLACE_KEY, JSON.stringify(payload));
+    return true;
+  } catch (e) {
+    console.warn('Kunne ikke lagre gjeldende privat lokasjon til localStorage', e);
+    return false;
+  }
+}
+
+/**
+ * Fjern lagret privat lokalitet for ikke-fugl-artsgrupper.
+ */
+export function clearCurrentPrivatePlace() {
+  try {
+    window.localStorage.removeItem(CURRENT_PRIVATE_PLACE_KEY);
+  } catch (_) {}
+}
+
+/**
+ * Hent sist lagrede private lokalitet for ikke-fugl-artsgrupper, eller null hvis utløpt.
+ * @returns {{placeName: string, placeId: string|number|null}|null}
+ */
+export function loadCurrentPrivatePlace() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+
+  try {
+    const raw = window.localStorage.getItem(CURRENT_PRIVATE_PLACE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const name = typeof parsed.placeName === 'string' ? parsed.placeName.trim() : '';
+    if (!name) return null;
+    if (typeof parsed.timestamp !== 'number' || Date.now() - parsed.timestamp > CURRENT_PLACE_TTL) return null;
+    return { placeName: name, placeId: parsed.placeId ?? null };
+  } catch (e) {
+    console.warn('Kunne ikke lese gjeldende privat lokasjon fra localStorage', e);
+    return null;
+  }
 }
 

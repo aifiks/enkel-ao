@@ -29,13 +29,18 @@ from src.utils import mask_token
 from src.ao_import_httpx import AO2_DRIFTSFEIL, fetch_csrf_tokens
 
 
-STOETTEDE_ARTSGRUPPER = frozenset({'8', '11'})
+from src.species_groups import (
+    hent_stoettede_artsgrupper,
+    krever_privat_lokalitet,
+    normaliser_artsgruppe,
+)
+
+STOETTEDE_ARTSGRUPPER = hent_stoettede_artsgrupper()
 
 
 def _normaliser_artsgruppe(verdi) -> str:
-    """Returner gyldig artsgruppe-ID ('8' = fugler, '11' = pattedyr), ellers '8'."""
-    s = str(verdi or '').strip()
-    return s if s in STOETTEDE_ARTSGRUPPER else '8'
+    """Returner gyldig aktivert artsgruppe-ID fra registeret, ellers '8' (fugler)."""
+    return normaliser_artsgruppe(verdi)
 
 
 def fetch_ao_autocomplete(term: str, login_token: str = None, auth_cookie: str = None, user_id: str = None, location_db=None, lat: float = None, lon: float = None, username: str = None, client_ip: str = None, species_group_id: str = '8') -> dict:
@@ -63,9 +68,9 @@ def fetch_ao_autocomplete(term: str, login_token: str = None, auth_cookie: str =
 
     gruppe_id = _normaliser_artsgruppe(species_group_id)
 
-    # Søk i lokal DB først (kun for fugl — andre artsgrupper krever egne private lokaliteter)
+    # Søk i lokal DB først (kun for artsgrupper som tillater offentlige lokaliteter, dvs. fugl)
     local_results = []
-    if location_db and gruppe_id == '8':
+    if location_db and not krever_privat_lokalitet(gruppe_id):
         try:
             local_sites = location_db.search_by_name(term, limit=20, lat=lat, lon=lon)
             # Konverter til AO autocomplete-format
@@ -583,7 +588,13 @@ def _full_relogin(user_id: str, login_token: str = None, username: str = None, c
         igjen kan fornyes via token i stedet for passord.
     """
     # Denne funksjonen kalles KUN når sliding expiration feilet (cookie utløpt).
-    logger.info(f'[AUTH-RELOGIN-REQUIRED] Sliding expiration feilet for user_id={user_id} (ip={client_ip}), må logge inn på nytt')
+    # mask_token er deterministisk, så "token inn" her kan sammenlignes mot et
+    # "nytt logintoken"/rotert-token logget tidligere for samme bruker — se
+    # docs/ao-token-autentisering.md korreksjon 7.
+    logger.info(
+        f'[AUTH-RELOGIN-REQUIRED] Sliding expiration feilet for user_id={user_id} '
+        f'(ip={client_ip}, logintoken={mask_token(login_token)}), må logge inn på nytt'
+    )
 
     # Steg 1: Prøv logintoken-refresh (ingen credentials nødvendig)
     if login_token:
@@ -613,8 +624,12 @@ def _full_relogin(user_id: str, login_token: str = None, username: str = None, c
         # test_serverens_egen_relogin_spiser_ikke_en_tokenplass). Klienten FÅR det likevel
         # tilbake i responsen (se returverdien) — det er en annen ting enn å binde det.
         result = login_to_ao(saved_username, password, bind_token=False)
-        logger.info(f'[AUTH-RELOGIN-RESULT] Credentials-relogin vellykket for bruker={saved_username} (user_id={user_id}, ip={client_ip})')
-        return result['authCookie'], result.get('loginToken')
+        ny_token = result.get('loginToken')
+        logger.info(
+            f'[AUTH-RELOGIN-RESULT] Credentials-relogin vellykket for bruker={saved_username} '
+            f'(user_id={user_id}, ip={client_ip}, nytt logintoken: {mask_token(ny_token)})'
+        )
+        return result['authCookie'], ny_token
     except Exception as e:
         logger.warning(f'[AUTH-RELOGIN-RESULT] Credentials-relogin feilet for bruker={username} (user_id={user_id}, ip={client_ip}): {e}')
         return None, None
@@ -1171,7 +1186,7 @@ def _mark_env_owned_sites(sites):
         pass
 
 
-def handle_ao_sites_search(lat=None, lon=None, size_m=600.0, ao_mobile_base_url='https://mobil.artsobservasjoner.no', user_id=None, login_token=None, auth_cookie=None, location_db=None, username=None, north=None, south=None, east=None, west=None, client_ip=None):
+def handle_ao_sites_search(lat=None, lon=None, size_m=600.0, ao_mobile_base_url='https://mobil.artsobservasjoner.no', user_id=None, login_token=None, auth_cookie=None, location_db=None, username=None, north=None, south=None, east=None, west=None, client_ip=None, kun_egne=False):
     """Håndter søk etter AO-lokaliteter.
 
     Hvis location_db er satt, søkes det parallelt i lokal DB og AO.
@@ -1215,6 +1230,24 @@ def handle_ao_sites_search(lat=None, lon=None, size_m=600.0, ao_mobile_base_url=
             size_m = float(size_m) if size_m else 600.0
     except (ValueError, TypeError):
         raise ValueError('Ugyldig lat/lon/size')
+
+    # Kart fra lokal base (KART_FRA_LOKAL_DB=1, foreløpig bare staging): ~2 ms mot 1–3 s hos AO3.
+    # Basen er fuglebasen fra lokalitetsuttrekket + steder Dagens Funn har sett i åpne funn.
+    # Brukerens egne private kommer fra /api/ao-private-sites og flettes inn i nettleseren.
+    # kun_egne: brukerens egne lokaliteter fra AO3, med polygon. Hentes i bakgrunnen av nettleseren
+    # når kartet ellers svarer fra lokal base.
+    if location_db and os.getenv('KART_FRA_LOKAL_DB') == '1' and not kun_egne:
+        if explicit_bbox:
+            local_sites = location_db.search_in_bbox(explicit_bbox['min_y'], explicit_bbox['max_y'],
+                                                     explicit_bbox['min_x'], explicit_bbox['max_x'])
+        else:
+            local_sites = location_db.search_nearby(lat, lon, radius_m=int(size_m))
+        # AO3-rådata gir kartet polygon og nøyaktighetssirkel (site.raw i map.js)
+        raw = location_db.raw_for(s['id'] for s in local_sites)
+        for s in local_sites:
+            if s['id'] in raw:
+                s['raw'] = raw[s['id']]
+        return local_sites, None, None, False
 
     ao_user_id = user_id or (login_token.split(':')[0] if login_token and ':' in login_token else None)
     ao_auth = auth_cookie or os.getenv('AO_AUTH_COOKIE')
@@ -1266,6 +1299,23 @@ def handle_ao_sites_search(lat=None, lon=None, size_m=600.0, ao_mobile_base_url=
 
         # Merk bruker-eide fra miljøvariabel
         _mark_env_owned_sites(sites)
+
+        if kun_egne:
+            return [s for s in sites if s.get('isMine')], refreshed_auth_cookie, refreshed_login_token, auth_failed
+
+        # Kartet viser bare fuglelokaliteter og brukerens egne. ByBoundingBox gir også andres
+        # private og offentlige steder for andre artsgrupper (f.eks. «Sofies gate»); bare de
+        # som finnes i fuglebasen fra lokalitetsuttrekket får være med.
+        if location_db:
+            try:
+                known = location_db.known_ids(s['id'] for s in sites if str(s.get('id', '')).isdigit())
+                before = len(sites)
+                sites = [s for s in sites if s.get('isMine') or
+                         (str(s.get('id', '')).isdigit() and int(s['id']) in known)]
+                logger.debug(f'AO-sites: {before - len(sites)} ikke-fugl/andres private filtrert bort')
+            except Exception as e:
+                logger.warning(f'Fuglefilter feilet, viser bare lokale treff: {e}')
+                sites = [s for s in sites if s.get('isMine')]
 
         # Merge lokale sites som ikke finnes i AO-resultater
         if local_sites:

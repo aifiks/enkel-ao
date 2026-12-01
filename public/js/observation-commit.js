@@ -2,13 +2,14 @@
  * Observasjons-modul for validering, lagring og aktivitets-pills
  */
 
-import { defaultCoObservers, loadActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName } from './storage.js?v=v1.61.0';
+import { defaultCoObservers, loadActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName } from './storage.js?v=v1.66.0';
 import { showToast } from './ui.js';
-import { t } from './i18n.js?v=v1.61.0';
+import { t } from './i18n.js?v=v1.66.0';
 import { toLocalISOString } from './utils.js';
 import { resolveVisitIdForNewObservation, getVisitTimeSpan, isVisitLocked, visitExists } from './visits.js';
 import { celebrateRareFind } from './celebrate.js';
-import { isValidPairCount } from './form-state.js?v=v1.60.30';
+import { lagretProsjekt } from './project-picker.js?v=v1.66.0';
+import { isValidPairCount } from './form-state.js?v=v1.66.0';
 
 function getObservationTimestamp() {
   const isAfterMode = localStorage.getItem('afterRegistrationMode') === '1';
@@ -70,14 +71,10 @@ function getObservationTimestampTo() {
   return toLocalISOString(d);
 }
 
-function getActivePills() {
-  let gruppe = '8';
-  try {
-    if (localStorage.getItem('ao_species_group_v1') === '11') gruppe = '11';
-  } catch {
-    // localStorage utilgjengelig → bruk standard ('8')
-  }
-  return loadActivityPills(gruppe); // Fulle objekter {label, value, short?}
+function getActivePills(speciesGroup = '8', fallbackPills = null) {
+  const raw = String(speciesGroup || '8').trim();
+  const gruppe = /^\d+$/.test(raw) ? raw : '8';
+  return loadActivityPills(gruppe, fallbackPills); // Fulle objekter {label, value, short?}
 }
 
 export function commitObservation(state, dom, callbacks) {
@@ -174,17 +171,17 @@ export function commitObservation(state, dom, callbacks) {
   // skjemaet frem i tid mens man etterregistrerte inn i et besøk, ble
   // registreringen ellers avvist for en tid som aldri kom til å bli brukt.
   if (isAfterMode && new Date(timestamp) > now) {
-    showToast('Fra-tidspunkt er frem i tid — AO underkjenner observasjonen');
+    showToast(t('obs.time_from_future'));
     return;
   }
   if (tilKlokkeslett && new Date(tilKlokkeslett) > now) {
-    showToast('Til-tidspunkt er frem i tid — AO underkjenner observasjonen');
+    showToast(t('obs.time_to_future'));
     return;
   }
 
   const speciesGroupId = Number(state.selectedSpeciesGroup || (state.selectedSpecies && state.selectedSpecies.speciesGroupId) || 8);
-  const unit = speciesGroupId === 11 && dom.unitSelect ? unitBokmalName(dom.unitSelect.value || '') : '';
-  const discoveryMethod = speciesGroupId === 11 && dom.discoveryMethodSelect ? discoveryMethodBokmalName(dom.discoveryMethodSelect.value || '') : '';
+  const unit = speciesGroupId !== 8 && dom.unitSelect ? unitBokmalName(dom.unitSelect.value || '') : '';
+  const discoveryMethod = speciesGroupId !== 8 && dom.discoveryMethodSelect ? discoveryMethodBokmalName(dom.discoveryMethodSelect.value || '') : '';
 
   const obs = {
     species: state.selectedSpecies,
@@ -229,6 +226,9 @@ export function commitObservation(state, dom, callbacks) {
   if (dom.extraPhotoValue && dom.extraPhotoValue.value) {
     obs.photo = dom.extraPhotoValue.value;
   }
+  // AO-prosjekt huskes til neste funn, i motsetning til feltene over (project-picker.js)
+  const prosjekt = lagretProsjekt();
+  if (prosjekt) obs.project = prosjekt;
 
   // Sjeldenhetsvarsel: fanger boksens innhold på registreringstidspunktet —
   // ellers er AOs advarsel usynlig igjen så snart neste art skrives inn.
@@ -396,12 +396,12 @@ export function setupPillsDragToScroll(el) {
   // Nedoverscrolling/vertikal scrolling skal ikke fanges opp av feltet, men passere uhindret til siden.
 }
 
-export function renderActivityPills(dom, commitFn) {
+export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackPills = null) {
   if (!dom.activityPillsEl) return;
   setupPillsDragToScroll(dom.activityPillsEl);
   dom.activityPillsEl.innerHTML = '';
 
-  getActivePills().forEach(p => {
+  getActivePills(speciesGroup, fallbackPills).forEach(p => {
     const label = p.label; // kanonisk bokmål-navn, lagret i innstillingene
     const translatedLabel = activityDisplayName(label);
     const short = (p.short || '').trim();

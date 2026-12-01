@@ -2,22 +2,25 @@
  * Service Worker for Enkel-AO (PWA app-shell og kartflis-cache).
  */
 
-const CACHE_NAME = 'fugleobs-v228';
+const CACHE_NAME = 'enkel-ao-v251';
 const MAP_TILE_CACHE_NAME = 'enkel-ao-kartverket-tiles-v1';
 const NETWORK_MODE_CACHE_URL = 'https://enkel-ao.local/__network_mode__';
 
 const STATIC_ASSETS = [
 '/',
 '/index.html',
+'/arter.html',
 '/map.html',
 '/settings.html',
 '/profil.html',
+'/artsobservasjoner.html',
 '/help.html',
 '/sendt.html',
 '/fellestur.html',
 '/mine-delinger.html',
 '/ao-direct.html',
 '/medobs.html',
+'/varsler.html',
 '/feedback.html',
 '/changelog.html',
 '/style.css',
@@ -34,8 +37,15 @@ const STATIC_ASSETS = [
 '/css/7-page-specific.css',
 '/js/theme.js',
 '/js/main.js',
+'/js/arter.js',
+'/js/gruppe-skjema.js',
+'/js/species-group-nav.js',
+'/js/medobs-modal.js',
+'/js/extra-fields-modal.js',
 '/js/header-plass.js',
 '/img/nyhet-nynorsk.jpg',
+'/img/nyhet-raskt-kart.jpg',
+'/img/ao-favicon.png',
 '/js/api.js',
 '/js/i18n.js',
 '/js/i18n/nb.js',
@@ -54,6 +64,7 @@ const STATIC_ASSETS = [
 '/js/arbeidsliste-overforing.js',
 '/js/visits.js',
 '/js/news-splash.js',
+'/js/push-varsel.js',
 '/js/first-run-hint.js',
 '/js/species-group-hint.js',
 '/js/species_offline.js',
@@ -64,6 +75,7 @@ const STATIC_ASSETS = [
 '/js/sendt-handlinger.js',
 '/js/bilde-rediger-modal.js',
 '/js/coobserver-picker.js',
+'/js/project-picker.js',
 '/js/ao-observer-autocomplete.js',
 '/js/autocomplete.js',
 '/js/celebrate.js',
@@ -82,10 +94,17 @@ const STATIC_ASSETS = [
 '/js/kart-visning.js',
 '/js/rarity.js',
 '/js/utils.js',
+// main.js og artsobservasjoner.html importerer denne. Står den ikke her, blir
+// den slettet ved neste versjon (activate rydder alle andre cacher), og
+// modul-importen feiler offline — samme fallgruve som kart-visning.js over.
+'/js/ao-messages.js',
+'/js/ao-species-stats.js',
 '/data/activities.json',
 '/data/norske_arter.json',
 '/data/norske_arter_hierarki.json',
 '/data/pattedyr_lister.json',
+'/data/artsgrupper/index.json',
+'/data/artsgrupper/gruppe_11.json',
 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
@@ -167,6 +186,49 @@ const data = event && event.data;
 if (data && data.type === 'SET_NETWORK_MODE') {
 currentNetworkMode = normalizeSwMode(data.mode);
 }
+});
+
+// Push-varsler (foreløpig kun nyheter, sendt for hånd — se src/push_varsel.py).
+// Et push-varsel MÅ vises: Chrome og Safari straffer en worker som tar imot push
+// uten å vise noe, og iOS trekker abonnementet tilbake etter noen få ganger.
+self.addEventListener('push', (event) => {
+let data = {};
+try {
+data = event.data ? event.data.json() : {};
+} catch {
+data = { body: event.data ? event.data.text() : '' };
+}
+const title = data.title || 'Enkel-AO';
+event.waitUntil(
+self.registration.showNotification(title, {
+body: data.body || '',
+icon: '/icon-192.png',
+tag: data.tag || 'nyheter',
+data: { url: data.url || '/' },
+}),
+);
+});
+
+self.addEventListener('notificationclick', (event) => {
+event.notification.close();
+const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin);
+// Bare egne sider: et varsel skal aldri kunne åpne en fremmed adresse.
+const url = target.origin === self.location.origin ? target.href : self.location.origin + '/';
+event.waitUntil(
+(async () => {
+const vinduer = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+for (const vindu of vinduer) {
+if (new URL(vindu.url).origin === self.location.origin && 'focus' in vindu) {
+await vindu.focus();
+if ('navigate' in vindu && vindu.url !== url) {
+try { await vindu.navigate(url); } catch { /* ukontrollert vindu */ }
+}
+return;
+}
+}
+await self.clients.openWindow(url);
+})(),
+);
 });
 
 /**

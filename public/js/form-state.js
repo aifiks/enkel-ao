@@ -63,9 +63,10 @@ export function updateSectionStates(state, dom) {
     dom.sectionObservasjon.classList.toggle('dimmed', !hasLocation);
     dom.input.disabled = !hasLocation;
     // Selvforklarende låst tilstand: feltet forteller hva som mangler.
-    const readyPlaceholder = String(state.selectedSpeciesGroup || '8') === '11'
-      ? t('index.search_placeholder_mammals')
-      : t('index.search_placeholder');
+    const readyPlaceholder = state.searchPlaceholder
+      || (String(state.selectedSpeciesGroup || '8') === '11'
+        ? t('index.search_placeholder_mammals')
+        : t('index.search_placeholder'));
     dom.input.placeholder = hasLocation ? readyPlaceholder : t('index.search_placeholder_locked');
     dom.countInput.disabled = !hasLocation || !state.selectedSpecies || unknownCount;
     dom.activitySelect.disabled = !hasLocation || !state.selectedSpecies || !countOk;

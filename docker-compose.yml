@@ -1,14 +1,14 @@
 version: '3.8'
+
 services:
-  fugle:
-    image: fugleobservasjoner:local
+  enkel-ao-app:
     build: .
+    container_name: enkel-ao-server
+    restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "4001:3000"
+    volumes:
+      - ./data:/data
+      - /volume1/docker/enkel-ao:/app
     environment:
-      - PORT=3000
-      - NOMINATIM_URL=http://nominatim:8080/reverse
-  nominatim:
-    build: ./mock
-    ports:
-      - "8080:8080"
+      - TZ=Europe/Oslo

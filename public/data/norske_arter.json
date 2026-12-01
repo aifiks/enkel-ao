@@ -2022,12 +2022,12 @@
     "norwegian": "gråhodevipe",
     "latin": "Vanellus cinereus",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "gråhovudvipe",
     "id": 175724,
     "taxonId": 175724,
     "antallFunn": 1,
     "nameNob": "gråhodevipe",
-    "nameNno": null,
+    "nameNno": "gråhovudvipe",
     "latinName": "Vanellus cinereus"
   },
   {
@@ -3796,12 +3796,12 @@
     "norwegian": "steppemåke",
     "latin": "Ichthyaetus ichthyaetus",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "steppemåse",
     "id": 1100382,
     "taxonId": 1100382,
     "antallFunn": 2,
     "nameNob": "steppemåke",
-    "nameNno": null,
+    "nameNno": "steppemåse",
     "latinName": "Ichthyaetus ichthyaetus"
   },
   {
@@ -4021,12 +4021,12 @@
     "norwegian": "gråvingemåke",
     "latin": "Larus glaucescens",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "gråvengemåse",
     "id": 1101027,
     "taxonId": 1101027,
     "antallFunn": 4,
     "nameNob": "gråvingemåke",
-    "nameNno": null,
+    "nameNno": "gråvengemåse",
     "latinName": "Larus glaucescens"
   },
   {
@@ -6274,12 +6274,12 @@
     "norwegian": "rødøyevireo",
     "latin": "Vireo olivaceus",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "raudaugevireo",
     "id": 1100760,
     "taxonId": 1100760,
     "antallFunn": 6,
     "nameNob": "rødøyevireo",
-    "nameNno": null,
+    "nameNno": "raudaugevireo",
     "latinName": "Vireo olivaceus"
   },
   {
@@ -6338,21 +6338,21 @@
       {
         "norwegian": "nan",
         "latin": "L. b. sibiricus",
-        "nynorsk": "borealvarsler, underarten sibiricus",
+        "nynorsk": "borealvarslar, underarten sibiricus",
         "antallFunn": 0,
         "nameNob": "borealvarsler, underarten sibiricus",
-        "nameNno": "borealvarsler, underarten sibiricus",
+        "nameNno": "borealvarslar, underarten sibiricus",
         "latinName": "Lanius borealis sibiricus",
         "parentId": 181492,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "borealvarslar",
     "id": 181492,
     "taxonId": 181492,
     "antallFunn": 0,
     "nameNob": "borealvarsler",
-    "nameNno": null,
+    "nameNno": "borealvarslar",
     "latinName": "Lanius borealis"
   },
   {
@@ -6466,12 +6466,12 @@
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "raudhalevarslar",
     "id": 4302,
     "taxonId": 4302,
     "antallFunn": 5,
     "nameNob": "rødhalevarsler",
-    "nameNno": null,
+    "nameNno": "raudhalevarslar",
     "latinName": "Lanius phoenicuroides"
   },
   {
@@ -7864,24 +7864,24 @@
     "norwegian": "einersanger",
     "latin": "Phylloscopus nitidus",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "einersongar",
     "id": 182850,
     "taxonId": 182850,
     "antallFunn": 5,
     "nameNob": "einersanger",
-    "nameNno": null,
+    "nameNno": "einersongar",
     "latinName": "Phylloscopus nitidus"
   },
   {
     "norwegian": "ospesanger",
     "latin": "Phylloscopus plumbeitarsus",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "ospesongar",
     "id": 1100663,
     "taxonId": 1100663,
     "antallFunn": 3,
     "nameNob": "ospesanger",
-    "nameNno": null,
+    "nameNno": "ospesongar",
     "latinName": "Phylloscopus plumbeitarsus"
   },
   {
@@ -8045,33 +8045,33 @@
       {
         "norwegian": "nan",
         "latin": "C. c. ssp.",
-        "nynorsk": "mestersanger, underarten ssp",
+        "nynorsk": "meistersongar, underarten ssp",
         "antallFunn": 0,
         "nameNob": "mestersanger, underarten ssp",
-        "nameNno": "mestersanger, underarten ssp",
+        "nameNno": "meistersongar, underarten ssp",
         "latinName": "Curruca crassirostris ssp",
         "parentId": 4490,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "meistersongar",
     "id": 4490,
     "taxonId": 4490,
     "antallFunn": 2,
     "nameNob": "mestersanger",
-    "nameNno": null,
+    "nameNno": "meistersongar",
     "latinName": "Curruca crassirostris"
   },
   {
     "norwegian": "ørkensanger",
     "latin": "Curruca nana",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "ørkensongar",
     "id": 1100651,
     "taxonId": 1100651,
     "antallFunn": 2,
     "nameNob": "ørkensanger",
-    "nameNno": null,
+    "nameNno": "ørkensongar",
     "latinName": "Curruca nana"
   },
   {
@@ -8126,12 +8126,12 @@
     "norwegian": "rødbrystsanger",
     "latin": "Curruca iberiae",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "raudbrystsongar",
     "id": 157417,
     "taxonId": 157417,
     "antallFunn": 20,
     "nameNob": "rødbrystsanger",
-    "nameNno": null,
+    "nameNno": "raudbrystsongar",
     "latinName": "Curruca iberiae"
   },
   {
@@ -8141,10 +8141,10 @@
       {
         "norwegian": "nan",
         "latin": "C. c. cantillans",
-        "nynorsk": "rødsmekkesanger, underarten cantillans",
+        "nynorsk": "raudsmekkesongar, underarten cantillans",
         "antallFunn": 0,
         "nameNob": "rødsmekkesanger, underarten cantillans",
-        "nameNno": "rødsmekkesanger, underarten cantillans",
+        "nameNno": "raudsmekkesongar, underarten cantillans",
         "latinName": "Curruca cantillans cantillans",
         "parentId": 1101057,
         "isSub": true
@@ -8152,10 +8152,10 @@
       {
         "norwegian": "nan",
         "latin": "C. c. albistriata",
-        "nynorsk": "rødsmekkesanger, underarten albistriata",
+        "nynorsk": "raudsmekkesongar, underarten albistriata",
         "antallFunn": 0,
         "nameNob": "rødsmekkesanger, underarten albistriata",
-        "nameNno": "rødsmekkesanger, underarten albistriata",
+        "nameNno": "raudsmekkesongar, underarten albistriata",
         "latinName": "Curruca cantillans albistriata",
         "parentId": 1101057,
         "isSub": true
@@ -8183,12 +8183,12 @@
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "raudsmekkesongar",
     "id": 1101057,
     "taxonId": 1101057,
     "antallFunn": 43,
     "nameNob": "rødsmekkesanger",
-    "nameNno": null,
+    "nameNno": "raudsmekkesongar",
     "latinName": "Curruca cantillans"
   },
   {
@@ -8461,21 +8461,21 @@
       {
         "norwegian": "nan",
         "latin": "C. f. fuscescens/fuliginosus",
-        "nynorsk": "viriskogtrost, underarten fuscescens/fuliginosus",
+        "nynorsk": "viriskogtrast, underarten fuscescens/fuliginosus",
         "antallFunn": 0,
         "nameNob": "viriskogtrost, underarten fuscescens/fuliginosus",
-        "nameNno": "viriskogtrost, underarten fuscescens/fuliginosus",
+        "nameNno": "viriskogtrast, underarten fuscescens/fuliginosus",
         "latinName": "Catharus fuscescens fuscescens/fuliginosus",
         "parentId": 154899,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "viriskogtrast",
     "id": 154899,
     "taxonId": 154899,
     "antallFunn": 1,
     "nameNob": "viriskogtrost",
-    "nameNno": null,
+    "nameNno": "viriskogtrast",
     "latinName": "Catharus fuscescens"
   },
   {
@@ -10425,12 +10425,12 @@
     "norwegian": "gulbrynspurv",
     "latin": "Emberiza chrysophrys",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "gulbrynsporv",
     "id": 154913,
     "taxonId": 154913,
     "antallFunn": 3,
     "nameNob": "gulbrynspurv",
-    "nameNno": null,
+    "nameNno": "gulbrynsporv",
     "latinName": "Emberiza chrysophrys"
   },
   {
@@ -10584,21 +10584,21 @@
       {
         "norwegian": "nan",
         "latin": "E. b. ssp.",
-        "nynorsk": "rødbrystspurv, underarten ssp",
+        "nynorsk": "raudbrystsporv, underarten ssp",
         "antallFunn": 0,
         "nameNob": "rødbrystspurv, underarten ssp",
-        "nameNno": "rødbrystspurv, underarten ssp",
+        "nameNno": "raudbrystsporv, underarten ssp",
         "latinName": "Emberiza buchanani ssp",
         "parentId": 1101028,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "raudbrystsporv",
     "id": 1101028,
     "taxonId": 1101028,
     "antallFunn": 1,
     "nameNob": "rødbrystspurv",
-    "nameNno": null,
+    "nameNno": "raudbrystsporv",
     "latinName": "Emberiza buchanani"
   },
   {
@@ -10617,12 +10617,12 @@
     "norwegian": "rustspurv",
     "latin": "Emberiza caesia",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "rustsporv",
     "id": 1100807,
     "taxonId": 1100807,
     "antallFunn": 1,
     "nameNob": "rustspurv",
-    "nameNno": null,
+    "nameNno": "rustsporv",
     "latinName": "Emberiza caesia"
   },
   {
@@ -10716,21 +10716,21 @@
       {
         "norwegian": "nan",
         "latin": "Z. l. gambelii",
-        "nynorsk": "hvitkronespurv, underarten gambelii",
+        "nynorsk": "kvitkronesporv, underarten gambelii",
         "antallFunn": 0,
         "nameNob": "hvitkronespurv, underarten gambelii",
-        "nameNno": "hvitkronespurv, underarten gambelii",
+        "nameNno": "kvitkronesporv, underarten gambelii",
         "latinName": "Zonotrichia leucophrys gambelii",
         "parentId": 1100794,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "kvitkronesporv",
     "id": 1100794,
     "taxonId": 1100794,
     "antallFunn": 0,
     "nameNob": "hvitkronespurv",
-    "nameNno": null,
+    "nameNno": "kvitkronesporv",
     "latinName": "Zonotrichia leucophrys"
   },
   {
@@ -10740,21 +10740,21 @@
       {
         "norwegian": "nan",
         "latin": "P. s. ssp.",
-        "nynorsk": "musespurv, underarten ssp",
+        "nynorsk": "musesporv, underarten ssp",
         "antallFunn": 0,
         "nameNob": "musespurv, underarten ssp",
-        "nameNno": "musespurv, underarten ssp",
+        "nameNno": "musesporv, underarten ssp",
         "latinName": "Passerculus sandwichensis ssp",
         "parentId": 185461,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "musesporv",
     "id": 185461,
     "taxonId": 185461,
     "antallFunn": 1,
     "nameNob": "musespurv",
-    "nameNno": null,
+    "nameNno": "musesporv",
     "latinName": "Passerculus sandwichensis"
   },
   {
@@ -11076,21 +11076,21 @@
       {
         "norwegian": "nan",
         "latin": "E. e. elegans/elegantula",
-        "nynorsk": "gulstrupespurv, underarten elegans/elegantula",
+        "nynorsk": "gulstrupesporv, underarten elegans/elegantula",
         "antallFunn": 0,
         "nameNob": "gulstrupespurv, underarten elegans/elegantula",
-        "nameNno": "gulstrupespurv, underarten elegans/elegantula",
+        "nameNno": "gulstrupesporv, underarten elegans/elegantula",
         "latinName": "Emberiza elegans elegans/elegantula",
         "parentId": 128482,
         "isSub": true
       }
     ],
-    "nynorsk": null,
+    "nynorsk": "gulstrupesporv",
     "id": 128482,
     "taxonId": 128482,
     "antallFunn": 4,
     "nameNob": "gulstrupespurv",
-    "nameNno": null,
+    "nameNno": "gulstrupesporv",
     "latinName": "Emberiza elegans"
   },
   {
@@ -11841,12 +11841,12 @@
     "norwegian": "rødkardinal",
     "latin": "Cardinalis cardinalis",
     "subspecies": [],
-    "nynorsk": null,
+    "nynorsk": "raudkardinal",
     "id": 128628,
     "taxonId": 128628,
     "antallFunn": 1,
     "nameNob": "rødkardinal",
-    "nameNno": null,
+    "nameNno": "raudkardinal",
     "latinName": "Cardinalis cardinalis"
   },
   {

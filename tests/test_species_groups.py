@@ -143,3 +143,75 @@ def test_server_species_api_videresender_species_group():
     assert mock_search.call_args.kwargs.get('species_group') == '11'
     handler._send_json.assert_called_once()
 
+
+def test_artsgrupper_index_og_gruppe_11_json():
+    rot = Path(__file__).resolve().parent.parent / 'public' / 'data' / 'artsgrupper'
+    index_sti = rot / 'index.json'
+    assert index_sti.exists()
+    index_data = json.loads(index_sti.read_text(encoding='utf-8'))
+    assert index_data['defaultGroupId'] == '8'
+    grupper = {str(g['id']): g for g in index_data['groups']}
+    assert '8' in grupper and grupper['8']['enabled'] is True
+    assert grupper['8']['requiresPrivateSite'] is False
+    assert '11' in grupper and grupper['11']['enabled'] is True
+    assert grupper['11']['requiresPrivateSite'] is True
+
+    gruppe_11 = rot / 'gruppe_11.json'
+    assert gruppe_11.exists()
+    data = json.loads(gruppe_11.read_text(encoding='utf-8'))
+    assert data['speciesGroupId'] == 11
+    assert len(data['activities']) > 0
+    assert len(data['units']) > 0
+
+
+def test_species_groups_register_skalerer_til_flere_grupper():
+    from src import species_groups
+
+    utvidet = (
+        {'id': '8', 'nameNb': 'Fugler', 'enabled': True, 'requiresPrivateSite': False, 'csvTemplate': 'bird'},
+        {'id': '11', 'nameNb': 'Pattedyr', 'enabled': True, 'requiresPrivateSite': True, 'csvTemplate': 'standard'},
+        {'id': '14', 'nameNb': 'Sommerfugler', 'enabled': True, 'requiresPrivateSite': True, 'csvTemplate': 'standard'},
+    )
+    with patch.object(species_groups, 'hent_artsgrupper', return_value=utvidet):
+        assert species_groups.normaliser_artsgruppe('14') == '14'
+        assert species_groups.krever_privat_lokalitet('8') is False
+        assert species_groups.krever_privat_lokalitet('11') is True
+        assert species_groups.krever_privat_lokalitet('14') is True
+        assert species_groups.hent_csv_mal('8') == 'bird'
+        assert species_groups.hent_csv_mal('14') == 'standard'
+        assert _obs_species_group({'speciesGroupId': 14}) == '14'
+
+        csv_tekst = observations_to_csv(
+            [{'species': {'taxonName': 'neslesommerfugl'}, 'speciesGroupId': 14, 'placeId': 5, 'count': 1, 'unit': 'Individer', 'discoveryMethod': 'Håv'}],
+            species_group_id='14',
+        )
+        header = csv_tekst.split('\r\n')[0].split('\t')
+        assert 'Superlokalitet' not in header
+        assert 'Enhet' in header and 'Metode' in header
+
+
+def test_sync_species_group_lists_bygg_gruppe_fil():
+    from tools.sync_species_group_lists import bygg_gruppe_fil
+
+    raadata = {
+        'speciesGroupActivities': [{
+            'speciesGroupId': 1,
+            'activityCategories': [{
+                'resourceLabel': 'Vekst',
+                'activity': [{'id': 23, 'resourceLabel': 'Stasjonær'}],
+            }],
+        }],
+        'speciesGroupStages': [{'speciesGroupId': 1, 'stages': [{'id': 10, 'resourceLabel': 'Blomstrende'}]}],
+        'speciesGroupGenders': [{'speciesGroupId': 1, 'genders': []}],
+        'speciesGroupUnits': [{'speciesGroupId': 1, 'units': [{'id': 9, 'resourceLabel': 'Individer'}]}],
+        'speciesGroupDiscoveryMethods': [{'speciesGroupId': 1, 'discoveryMethods': []}],
+    }
+    res = bygg_gruppe_fil(raadata, 1, navn='Karplanter')
+    assert res['speciesGroupId'] == 1
+    assert res['name'] == 'Karplanter'
+    assert res['activities'][0]['selected'] is True
+    assert res['stages'] == [{'value': '10', 'label': 'Blomstrende'}]
+    assert res['genders'] == []
+    assert res['units'] == [{'value': '9', 'label': 'Individer'}]
+
+

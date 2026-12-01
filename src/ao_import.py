@@ -6,6 +6,8 @@ Brukes av ao_import_httpx.py for direkte import til Artsobservasjoner.no.
 
 from datetime import datetime
 
+from src.species_groups import hent_csv_mal
+
 # Empirisk verifisert 2026-09-10 — se samme kommentar ved AO_BOOL_TRUE i
 # public/js/observations.js. Oppdater BEGGE steder hvis dette noensinne endrer seg.
 AO_BOOL_TRUE = 'true'
@@ -18,13 +20,13 @@ def observations_to_csv(observations, species_group_id='8'):
     Format matcher observations.js toCsv() funksjonen:
     Header + data-rader med tab-separerte verdier.
     """
-    er_pattedyr = str(species_group_id) == '11'
+    er_ikke_fugl = hent_csv_mal(species_group_id) != 'bird'
     # CSV Header - VIKTIG: Må matche nøyaktig det AO forventer
     header_cols = [
         'Artsnavn',
         'Lokalitetsnavn',
     ]
-    if not er_pattedyr:
+    if not er_ikke_fugl:
         header_cols.append('Superlokalitet')
     header_cols.extend([
         'Nord',
@@ -36,14 +38,14 @@ def observations_to_csv(observations, species_group_id='8'):
         'Til klokkeslett',
         'Antall',
     ])
-    if er_pattedyr:
+    if er_ikke_fugl:
         header_cols.append('Enhet')
     header_cols.extend([
         'Alder',
         'Kjønn',
         'Aktivitet',
     ])
-    if er_pattedyr:
+    if er_ikke_fugl:
         header_cols.append('Metode')
     header_cols.extend([
         'Kommentar (synlig for alle)',
@@ -134,7 +136,7 @@ def observations_to_csv(observations, species_group_id='8'):
             species_name,
             place_col,
         ]
-        if not er_pattedyr:
+        if not er_ikke_fugl:
             row.append('')  # Superlokalitet
         row.extend([
             '',  # Nord (lat)
@@ -150,14 +152,14 @@ def observations_to_csv(observations, species_group_id='8'):
             # og AO avviste raden («Ugyldig verdi: ikke et heltall», feltverifisert 16.11.2026).
             '' if obs.get('count') is None else str(obs['count']),
         ])
-        if er_pattedyr:
+        if er_ikke_fugl:
             row.append(obs.get('unit', ''))
         row.extend([
             obs.get('age', ''),
             obs.get('gender', ''),
             obs.get('activity', ''),
         ])
-        if er_pattedyr:
+        if er_ikke_fugl:
             row.append(obs.get('discoveryMethod', ''))
         row.extend([
             obs.get('comment', ''),

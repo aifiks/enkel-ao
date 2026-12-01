@@ -14,14 +14,14 @@
  * Rene funksjoner uten DOM eller Leaflet, så de kan enhetstestes — selve
  * koblingen mot kartlagene ligger i map.js.
  */
-import { tFor, DEFAULT_LANGUAGE } from './i18n.js?v=v1.61.0';
+import { tFor, DEFAULT_LANGUAGE } from './i18n.js?v=v1.66.0';
 
-/** @typedef {'alt'|'kun-pins'|'ingen'} Visning */
+/** @typedef {'alt'|'kun-pins'|'uten-linjer'|'ingen'} Visning */
 
-export const VISNINGER = ['alt', 'kun-pins', 'ingen'];
+export const VISNINGER = ['alt', 'kun-pins', 'uten-linjer', 'ingen'];
 
 /**
- * Neste trinn i sykelen Alt → Skjul navn → Skjul alt → Alt.
+ * Neste trinn i sykelen Alt → Skjul navn → Skjul linjer → Skjul alt → Alt.
  * Ukjent verdi faller tilbake til 'alt' — en ødelagt localStorage-verdi skal
  * aldri kunne låse brukeren i en tilstand der kartet er tomt.
  * @param {Visning} visning
@@ -43,7 +43,8 @@ export function nesteVisning(visning) {
  */
 export function knappetekst(visning, lang = DEFAULT_LANGUAGE) {
   if (visning === 'alt') return tFor(lang, 'kart.visning.knapp.skjul_navn');
-  if (visning === 'kun-pins') return tFor(lang, 'kart.visning.knapp.skjul_alt');
+  if (visning === 'kun-pins') return tFor(lang, 'kart.visning.knapp.skjul_linjer');
+  if (visning === 'uten-linjer') return tFor(lang, 'kart.visning.knapp.skjul_alt');
   return tFor(lang, 'kart.visning.knapp.vis_alt');
 }
 
@@ -59,9 +60,17 @@ export function knappetittel(visning, lang = DEFAULT_LANGUAGE) {
     return tFor(lang, 'kart.visning.tittel.skjul_navn');
   }
   if (visning === 'kun-pins') {
+    return tFor(lang, 'kart.visning.tittel.skjul_linjer');
+  }
+  if (visning === 'uten-linjer') {
     return tFor(lang, 'kart.visning.tittel.skjul_alt');
   }
   return tFor(lang, 'kart.visning.tittel.vis_alt');
+}
+
+/** Skal de stiplede linjene mellom superlokalitet og underlokalitet vises? */
+export function visLinjer(visning) {
+  return visning === 'alt' || visning === 'kun-pins';
 }
 
 /** Skal de permanente navne-tooltipene være åpne? */
@@ -81,7 +90,9 @@ export function visLokaliteter(visning) {
  * @returns {Visning}
  */
 export function lesLagretVisning(lagret) {
-  return lagret === '0' ? 'kun-pins' : 'alt';
+  if (lagret === '0') return 'kun-pins';
+  if (lagret === 'uten-linjer') return 'uten-linjer';
+  return 'alt';
 }
 
 /**
@@ -96,6 +107,7 @@ export function lesLagretVisning(lagret) {
  */
 export function tilLagretVerdi(visning) {
   if (visning === 'alt') return '1';
+  if (visning === 'uten-linjer') return 'uten-linjer';
   if (visning === 'kun-pins') return '0';
   return null;
 }

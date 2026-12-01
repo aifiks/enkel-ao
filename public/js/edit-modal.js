@@ -4,17 +4,21 @@
  * stedet for en egen side. Gjenbruker photo-picker.js og coobserver-picker.js,
  * som også brukes av registrerings-modalen (✎ Flere felt i ②).
  */
-import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount } from './storage.js?v=v1.61.0';
-import { initPhotoPicker } from './photo-picker.js?v=v1.61.0';
+import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount } from './storage.js?v=v1.66.0';
+import { initPhotoPicker } from './photo-picker.js?v=v1.66.0';
 import { initCoObserverPicker } from './coobserver-picker.js';
+import { initProjectPicker, lagreProsjekt } from './project-picker.js?v=v1.66.0';
 import { isoToDate, isoToTime, updateDateTimeInIso } from './datetime-helpers.js';
-import { loadSpeciesGroupLists } from './api.js?v=v1.61.0';
+import { loadSpeciesGroupLists } from './api.js?v=v1.66.0';
+import { fyllArtsgruppeSkjema } from './gruppe-skjema.js?v=v1.66.0';
 import { t, applyTranslations } from './i18n.js?v=v1.60.30';
 import { isValidPairCount, syncPairGenderOption } from './form-state.js?v=v1.60.30';
 
 let els = null;
 let photoPicker = null;
 let coObserverPicker = null;
+let projectPicker = null;
+let prosjektEndret = false;
 let _birdAgeOptionsHtml = null;
 let _birdGenderOptionsHtml = null;
 let currentObservations = null;
@@ -87,6 +91,13 @@ function ensureInit() {
     addBtn: els.medobsAddBtn,
   });
 
+  projectPicker = initProjectPicker({
+    input: document.getElementById('em-project'),
+    list: document.getElementById('em-project-list'),
+    clearBtn: document.getElementById('em-project-clear'),
+    onChange: () => { prosjektEndret = true; },
+  });
+
   els.cancelBtn.addEventListener('click', closeModal);
   els.modal.addEventListener('click', (e) => {
     if (e.target === els.modal) closeModal();
@@ -112,15 +123,62 @@ function ensureInit() {
   els.form.addEventListener('submit', handleSubmit);
 }
 
+function normaliserObsGruppeId(obs) {
+  const raw = String((obs && (obs.speciesGroupId || (obs.species && obs.species.speciesGroupId))) || '8').trim();
+  return /^\d+$/.test(raw) ? raw : '8';
+}
+
 async function populateGroupSelects(obs) {
   if (els.age && _birdAgeOptionsHtml === null) _birdAgeOptionsHtml = els.age.innerHTML;
   if (els.gender && _birdGenderOptionsHtml === null) _birdGenderOptionsHtml = els.gender.innerHTML;
 
-  const groupId = String((obs.speciesGroupId || (obs.species && obs.species.speciesGroupId) || '8')) === '11' ? '11' : '8';
+  const groupId = normaliserObsGruppeId(obs);
   const lister = await loadSpeciesGroupLists(groupId).catch((e) => {
     console.error('Kunne ikke laste verdilister:', e);
     return { activities: [] };
   });
+
+  const ageWrap = els.age ? els.age.parentElement : null;
+  const genderWrap = els.gender ? els.gender.parentElement : null;
+  const unitWrap = els.unit ? els.unit.parentElement : null;
+  const methodWrap = els.discoveryMethod ? els.discoveryMethod.parentElement : null;
+
+  if (groupId !== '8') {
+    fyllArtsgruppeSkjema(
+      lister,
+      {
+        activitySelect: els.activity,
+        ageSelect: els.age,
+        genderSelect: els.gender,
+        unitSelect: els.unit,
+        discoveryMethodSelect: els.discoveryMethod,
+        ageWrap,
+        genderWrap,
+        unitWrap,
+        discoveryMethodWrap: methodWrap,
+        extraRow: els.mammalFieldsRow,
+      },
+      {
+        activity: obs.activity || '',
+        age: obs.age || '',
+        gender: obs.gender || '',
+        unit: obs.unit || '',
+        discoveryMethod: obs.discoveryMethod || '',
+        allowDefaultSelected: false,
+      }
+    );
+    if (els.gender) {
+      syncPairGenderOption(els.gender, els.count ? els.count.value : '', { hintEl: els.genderPairHint });
+    }
+    return;
+  }
+
+  // Fugl ('8'): behold original fugle-HTML for alder og kjønn og skjul ikke-fugl-felt
+  if (ageWrap) ageWrap.style.display = '';
+  if (genderWrap) genderWrap.style.display = '';
+  if (els.mammalFieldsRow) els.mammalFieldsRow.style.display = 'none';
+  if (els.unit) els.unit.value = '';
+  if (els.discoveryMethod) els.discoveryMethod.value = '';
 
   els.activity.innerHTML = '';
   const noneOpt = document.createElement('option');
@@ -150,19 +208,7 @@ async function populateGroupSelects(obs) {
   }
 
   if (els.age) {
-    if (groupId === '11' && Array.isArray(lister.stages)) {
-      els.age.innerHTML = '';
-      const noneAge = document.createElement('option');
-      noneAge.value = '';
-      noneAge.textContent = t('index.common.not_specified');
-      els.age.appendChild(noneAge);
-      lister.stages.forEach((s) => {
-        const opt = document.createElement('option');
-        opt.value = s.label;
-        opt.textContent = ageDisplayName(s.label);
-        els.age.appendChild(opt);
-      });
-    } else if (_birdAgeOptionsHtml !== null) {
+    if (_birdAgeOptionsHtml !== null) {
       els.age.innerHTML = _birdAgeOptionsHtml;
       applyTranslations(els.age);
     }
@@ -170,64 +216,12 @@ async function populateGroupSelects(obs) {
   }
 
   if (els.gender) {
-    if (groupId === '11' && Array.isArray(lister.genders)) {
-      els.gender.innerHTML = '';
-      const noneGender = document.createElement('option');
-      noneGender.value = '';
-      noneGender.textContent = t('index.common.not_specified');
-      els.gender.appendChild(noneGender);
-      lister.genders.forEach((g) => {
-        const opt = document.createElement('option');
-        opt.value = g.label;
-        opt.textContent = genderDisplayName(g.label);
-        els.gender.appendChild(opt);
-      });
-    } else if (_birdGenderOptionsHtml !== null) {
+    if (_birdGenderOptionsHtml !== null) {
       els.gender.innerHTML = _birdGenderOptionsHtml;
       applyTranslations(els.gender);
     }
     els.gender.value = genderBokmalName(obs.gender || '');
     syncPairGenderOption(els.gender, els.count ? els.count.value : '', { hintEl: els.genderPairHint });
-  }
-
-  if (els.mammalFieldsRow) {
-    els.mammalFieldsRow.style.display = groupId === '11' ? 'flex' : 'none';
-  }
-  if (els.unit) {
-    els.unit.innerHTML = '';
-    const noneUnit = document.createElement('option');
-    noneUnit.value = '';
-    noneUnit.textContent = t('index.common.not_specified');
-    els.unit.appendChild(noneUnit);
-    if (groupId === '11' && Array.isArray(lister.units)) {
-      lister.units.forEach((u) => {
-        const opt = document.createElement('option');
-        opt.value = u.label;
-        opt.textContent = unitDisplayName(u.label);
-        els.unit.appendChild(opt);
-      });
-      els.unit.value = unitBokmalName(obs.unit || '');
-    } else {
-      els.unit.value = '';
-    }
-  }
-  if (els.discoveryMethod) {
-    els.discoveryMethod.innerHTML = '';
-    const noneMethod = document.createElement('option');
-    noneMethod.value = '';
-    noneMethod.textContent = t('index.common.not_specified');
-    els.discoveryMethod.appendChild(noneMethod);
-    if (groupId === '11' && Array.isArray(lister.discoveryMethods)) {
-      lister.discoveryMethods.forEach((m) => {
-        const opt = document.createElement('option');
-        opt.value = m.label;
-        opt.textContent = discoveryMethodDisplayName(m.label);
-        els.discoveryMethod.appendChild(opt);
-      });
-      els.discoveryMethod.value = discoveryMethodBokmalName(obs.discoveryMethod || '');
-    } else {
-      els.discoveryMethod.value = '';
-    }
   }
 }
 
@@ -270,6 +264,9 @@ export function openEditModal(observations, index, onSaved) {
 
   coObserverPicker.setSelected(obs.coObservers);
 
+  projectPicker.setValue(obs.project);
+  prosjektEndret = false;
+
   if (els.genderPairHint) {
     els.genderPairHint.textContent = '';
     els.genderPairHint.style.display = 'none';
@@ -299,14 +296,14 @@ function handleSubmit(e) {
   const rawCount = els.count.value.trim();
   if (!rawCount) {
     if (!loadAllowUnknownCount()) {
-      alert('Du må fylle inn antall, eller skru på «Tillat ukjent antall» i innstillinger.');
+      alert(t('obs.count_required'));
       return;
     }
     obs.count = null;
   } else {
     const parsedCount = parseInt(rawCount, 10);
     if (isNaN(parsedCount) || parsedCount <= 0) {
-      alert('Antall må være et positivt tall.');
+      alert(t('obs.count_positive'));
       return;
     }
     obs.count = parsedCount;
@@ -328,8 +325,8 @@ function handleSubmit(e) {
     : '';
   obs.age = els.age.value ? ageBokmalName(els.age.value) : '';
   obs.gender = nextGender;
-  const groupId = String((obs.speciesGroupId || (obs.species && obs.species.speciesGroupId) || '8')) === '11' ? '11' : '8';
-  if (groupId === '11') {
+  const groupId = normaliserObsGruppeId(obs);
+  if (groupId !== '8') {
     const unitVal = els.unit && els.unit.value ? unitBokmalName(els.unit.value) : '';
     const methodVal = els.discoveryMethod && els.discoveryMethod.value ? discoveryMethodBokmalName(els.discoveryMethod.value) : '';
     if (unitVal) obs.unit = unitVal; else delete obs.unit;
@@ -350,11 +347,11 @@ function handleSubmit(e) {
   // observasjon AO importerer, men aldri publiserer.
   const naa = new Date();
   if (new Date(nyTimestamp) > naa) {
-    alert('Fra-tidspunkt er frem i tid — AO underkjenner observasjonen');
+    alert(t('obs.time_from_future'));
     return;
   }
   if (nyTilKlokkeslett && new Date(nyTilKlokkeslett) > naa) {
-    alert('Til-tidspunkt er frem i tid — AO underkjenner observasjonen');
+    alert(t('obs.time_to_future'));
     return;
   }
 
@@ -388,6 +385,9 @@ function handleSubmit(e) {
 
   obs.coObservers = coObserverPicker.getSelected();
 
+  const prosjekt = projectPicker.getValue();
+  if (prosjekt) obs.project = prosjekt; else delete obs.project;
+
   currentObservations[currentIdx] = obs;
   let lagret = saveObservations(currentObservations);
 
@@ -397,27 +397,28 @@ function handleSubmit(e) {
   // var borte neste gang man så etter.
   if (!lagret && obs.photo) {
     const nyttBilde = typeof photoValue === 'string' && photoValue !== '';
-    const kastBildet = nyttBilde || confirm(
-      'Det er ikke plass til å lagre endringene på denne enheten.\n\n'
-      + 'Vil du fjerne bildet fra denne observasjonen for å få plass? Bildet er da borte for godt.\n\n'
-      + 'Trykk Avbryt hvis du heller vil frigjøre plass først (f.eks. tømme gamle observasjoner).');
+    const kastBildet = nyttBilde || confirm(t('obs.quota_confirm_remove_photo'));
     if (kastBildet) {
       delete obs.photo;
       currentObservations[currentIdx] = obs;
       lagret = saveObservations(currentObservations);
       if (lagret) {
         alert(nyttBilde
-          ? 'Bildet var for stort til å lagres på denne enheten (tom lagringsplass). Resten av endringene er lagret, men uten bildet.'
-          : 'Endringene er lagret, men bildet måtte fjernes for å få plass.');
+          ? t('obs.quota_photo_too_large')
+          : t('obs.quota_photo_removed'));
       }
     }
   }
   if (!lagret) {
-    alert('Kunne ikke lagre endringene — enheten har trolig ikke nok ledig lagringsplass. '
-      + 'Prøv å tømme noen gamle observasjoner eller last ned en sikkerhetskopi og forsøk igjen.'
+    alert(t('obs.quota_save_failed')
       + (lastSaveError ? `\n\n(${lastSaveError})` : ''));
     return;
   }
+
+  // Et prosjekt valgt her huskes også til neste funn — samme som i «✎ Flere felt».
+  // Bare når det faktisk ble endret: å lagre et gammelt funn uten å røre prosjektet
+  // skal ikke overstyre det som gjelder for neste registrering.
+  if (prosjektEndret) lagreProsjekt(prosjekt);
 
   const onSaved = currentOnSaved;
   closeModal();

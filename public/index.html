@@ -24,7 +24,24 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="style.css?v=v1.61.0" />
+    <link rel="stylesheet" href="style.css?v=v1.66.0" />
+    <script>
+      // Husk valgt artsgruppe (f.eks. pattedyr) ved navigering til undersider og tilbake til /
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var req = (params.get('gruppe') || '').trim();
+          if (req === '8') {
+            localStorage.setItem('activeSpeciesGroup_v1', '8');
+            return;
+          }
+          var saved = (localStorage.getItem('activeSpeciesGroup_v1') || '').trim();
+          if (saved && saved !== '8' && /^\d+$/.test(saved)) {
+            window.location.replace('/arter.html?gruppe=' + encodeURIComponent(saved));
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <script src="/js/theme.js"></script>
@@ -101,28 +118,15 @@
           </div>
           <div class="header-actions">
             <a href="/profil.html" id="ao-status-dot" class="ao-status-dot" aria-label="Ikke innlogget mot Artsobservasjoner. Trykk for å logge inn.">Logg inn</a>
-            <button type="button" class="species-group-toggle" id="species-group-trigger" aria-pressed="false" aria-label="Artsgruppe: Fugl. Trykk for å bytte til pattedyr." title="Artsgruppe: Fugl – trykk for å bytte til pattedyr"><span id="species-group-icon" aria-hidden="true">🦉</span></button>
-            <script>
-              (function() {
-                try {
-                  var nn = typeof window.__isNynorsk === 'function' ? window.__isNynorsk() : false;
-                  var trigger = document.getElementById('species-group-trigger');
-                  var icon = document.getElementById('species-group-icon');
-                  if (localStorage.getItem('ao_species_group_v1') === '11') {
-                    if (icon) icon.textContent = '🦌';
-                    if (trigger) {
-                      trigger.classList.add('is-non-bird');
-                      trigger.setAttribute('aria-pressed', 'true');
-                      trigger.setAttribute('aria-label', nn ? 'Artsgruppe: Pattedyr. Trykk for å byta til fugl.' : 'Artsgruppe: Pattedyr. Trykk for å bytte til fugl.');
-                      trigger.title = nn ? 'Artsgruppe: Pattedyr – trykk for å byta til fugl' : 'Artsgruppe: Pattedyr – trykk for å bytte til fugl';
-                    }
-                  } else if (trigger && nn) {
-                    trigger.setAttribute('aria-label', 'Artsgruppe: Fugl. Trykk for å byta til pattedyr.');
-                    trigger.title = 'Artsgruppe: Fugl – trykk for å byta til pattedyr';
-                  }
-                } catch (e) {}
-              })();
-            </script>
+            <!-- Skjult til oppdaterAoMeldingBadge() i main.js finner uleste
+                 meldinger/varsler hos AO (se docs/ao-meldinger.md). Blå badge,
+                 ikke rød — rødt er reservert for feiltilstander andre steder
+                 i appen, og dette er en nøytral opplysning. Unntatt fra
+                 mobil-skjulingen under (header-actions > a) fordi dette er
+                 nøyaktig den typen hint som skal synes i felt, ikke gjemmes
+                 bak ⋯-menyen. -->
+            <a href="/artsobservasjoner.html#ao-messages-section" id="ao-mail-link" class="header-mail-link" style="display:none;color: var(--muted); text-decoration: none; font-size: 1.2rem; padding: 4px 8px; border-radius: 8px; transition: all 0.2s; align-items: center;" title="Meldinger fra Artsobservasjoner" aria-label="Meldinger fra Artsobservasjoner" onmouseover="this.style.color='var(--accent)'; this.style.background='var(--accent-soft)'" onmouseout="this.style.color='var(--muted)'; this.style.background='transparent'">✉️<span id="ao-mail-badge-count" class="header-mail-badge"></span></a>
+            <button type="button" class="species-group-toggle" id="species-group-trigger" aria-pressed="false" aria-label="Artsgruppe: Fugl. Trykk for å bytte artsgruppe." title="Artsgruppe: Fugl – trykk for å bytte artsgruppe"><span id="species-group-icon" aria-hidden="true">🦉</span></button>
             <!-- Fellestur hører hjemme i nav-ikonraden, ikke i ④ Send inn der den
                  lå før: en tur må startes FØR man registrerer noe, ellers havner
                  ikke funnene i den delte loggen. ④ står dessuten grå og død
@@ -148,9 +152,17 @@
                 <button type="button" id="arbeidsliste-overfor" hidden data-i18n="index.arbeidsliste.overfor">Fortsett på en annen enhet</button>
                 <button type="button" id="arbeidsliste-hent" data-i18n="index.arbeidsliste.hent">Hent liste fra en annen enhet</button>
                 <button type="button" id="arbeidsliste-lokal" hidden data-i18n="index.arbeidsliste.lokal">Åpne innhentet liste</button>
-                <a href="/fellestur.html" data-i18n="main.nav.fellestur">Fellestur</a>
-                <a href="/help.html" data-i18n="index.help_link">Hjelp</a>
-                <a href="/settings.html" data-i18n="settings.title">Innstillinger</a>
+                <!-- Kun i ⋯-menyen, bevisst uten eget ikon i header-actions-raden
+                     ved siden av — en side man sjelden trenger (meldinger,
+                     arts-/lokalitetsoversikt) skal ikke koste en hel rad i hver
+                     eneste økt, samme begrunnelse som Fellestur-ikonet under.
+                     Derfor <button> og ikke <a>: `.header-menu-links > a` er
+                     skjult på desktop (den antar en lenke har sitt eget ikon i
+                     header-actions fra før, se CSS), men knapper vises alltid. -->
+                <button type="button" id="artsobservasjoner-nav-btn"><span class="header-menu-icon" aria-hidden="true"><img src="/img/ao-favicon.png" width="18" height="18" alt="" style="display:block;border-radius:3px;"></span><span data-i18n="main.nav.artsobservasjoner">Artsobservasjoner</span></button>
+                <a href="/fellestur.html"><span class="header-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5.8 20v-1.2A4.2 4.2 0 0 1 10 14.6h4a4.2 4.2 0 0 1 4.2 4.2V20"/><circle cx="4.2" cy="9.8" r="2.1"/><path d="M1.4 19.4v-1a3.4 3.4 0 0 1 2.5-3.3"/><circle cx="19.8" cy="9.8" r="2.1"/><path d="M22.6 19.4v-1a3.4 3.4 0 0 0-2.5-3.3"/></svg></span><span data-i18n="main.nav.fellestur">Fellestur</span></a>
+                <a href="/help.html"><span class="header-menu-icon" aria-hidden="true">📖</span><span data-i18n="index.help_link">Hjelp</span></a>
+                <a href="/settings.html"><span class="header-menu-icon" aria-hidden="true">⚙️</span><span data-i18n="settings.title">Innstillinger</span></a>
               </nav>
             </details>
           </div>
@@ -158,7 +170,7 @@
         <script type="module">
           // Toppraden trappes ned bare så mye som faktisk trengs. Se
           // header-plass.js for hvorfor dette ikke kan gjøres i ren CSS.
-          import { tilpassHeader } from '/js/header-plass.js?v=v1.61.0';
+          import { tilpassHeader } from '/js/header-plass.js?v=v1.66.0';
 
           const appHeader = document.querySelector('.app-header');
 
@@ -332,9 +344,6 @@
               placeholder="F.eks. Osen, Herdla …"
             />
             <div class="result-empty" id="ao-sites" style="display:none; margin-top:4px;"></div>
-            <div class="private-site-notice" id="private-site-notice" style="display:none;" data-i18n="index.species_group.private_site_required">
-              Pattedyr kan bare rapporteres på egne private lokaliteter.
-            </div>
           </div>
           </div><!-- /loc-full -->
         </fieldset>
@@ -345,9 +354,9 @@
           <div class="status-row" style="display:none;">
             <div class="status-left">
               <span class="status-dot" id="status-dot"></span>
-              <span id="status-text">Klar for søk</span>
+              <span id="status-text" data-i18n="species.ready">Klar for søk</span>
             </div>
-            <div class="badge" id="result-count">0 treff</div>
+            <div class="badge" id="result-count" data-i18n="index.hits_zero">0 treff</div>
           </div>
 
           <div id="art-antall-row" style="display:flex;gap:8px;margin-top:10px;align-items:flex-end;">
@@ -395,7 +404,7 @@
                 <input type="checkbox" id="include-subtaxa" style="margin:0 4px 0 0;vertical-align:middle;" />
                 <span data-i18n="index.show_subtaxa">Vis underarter</span>
               </label>
-              <span id="subtaxa-offline-warning" style="display:none;font-size:0.75em;color:#eab308;line-height:1;">
+              <span id="subtaxa-offline-warning" data-i18n="index.not_in_offline" style="display:none;font-size:0.75em;color:#eab308;line-height:1;">
                 ⚠️ Ikke i offline
               </span>
             </div>
@@ -418,7 +427,7 @@
           <div class="results-anchor">
             <div class="results" id="results" role="listbox" aria-label="Arter" data-i18n-attr="aria-label:index.results_aria"></div>
           </div>
-          <div class="result-empty" id="empty-msg" style="display:none;">Ingen treff ennå. Skriv minst 2 tegn.</div>
+          <div class="result-empty" id="empty-msg" data-i18n="species.min_two_chars" style="display:none;">Ingen treff ennå. Skriv minst 2 tegn.</div>
           <div class="rarity-warning" id="rarity-warning" style="display:none;" role="status" aria-live="polite">
             <span class="rarity-warning-icon">⚠️</span>
             <div class="rarity-warning-text">
@@ -468,20 +477,6 @@
             </div>
           </div>
           <div id="gender-pair-hint" style="display:none;margin-top:4px;font-size:0.78em;color:#f59e0b;line-height:1.3;" role="status" aria-live="polite"></div>
-          <div id="mammal-fields-row" class="row" style="margin-top:8px;display:none;gap:8px;">
-            <div style="flex:1;">
-              <label for="unit" style="font-size:0.8em;color:var(--muted);" data-i18n="index.field.unit">Enhet</label>
-              <select id="unit" disabled style="width:100%;">
-                <option value="" data-i18n="index.common.not_specified">Ikke oppgitt</option>
-              </select>
-            </div>
-            <div style="flex:1;">
-              <label for="discovery-method" style="font-size:0.8em;color:var(--muted);" data-i18n="index.field.method">Metode</label>
-              <select id="discovery-method" disabled style="width:100%;">
-                <option value="" data-i18n="index.common.not_specified">Ikke oppgitt</option>
-              </select>
-            </div>
-          </div>
           <div class="row" style="margin-top:12px;margin-bottom:4px;">
             <label>Aktivitet</label>
             <div id="activity-pills" class="activity-pills"></div>
@@ -619,13 +614,13 @@
         else bredVisning.addListener(plasserSendInn);
       })();
     </script>
-    <script type="module" src="/js/main.js?v=v1.61.0"></script>
+    <script type="module" src="/js/main.js?v=v1.66.0"></script>
     <script type="module">
       // Registrer Service Worker for offline-støtte.
       // Versjonert URL: Cloudflare overstyrer origin sin max-age=300 med 4 timer, så
       // en endret /sw.js kan bli liggende i edge-cachen og aldri nå installerte apper.
       // Bruk inline versjon her: /js/version.js kan selv være cachet i gammel versjon.
-      const VERSION = 'v1.61.0';
+      const VERSION = 'v1.66.0';
       if ('serviceWorker' in navigator) {
         const hadController = Boolean(navigator.serviceWorker.controller);
         navigator.serviceWorker.register(`/sw.js?v=${VERSION}`).catch(() => {});
@@ -640,9 +635,9 @@
         }
       }
     </script>
-    <footer class="footer-credit">Versjon <span id="version"></span>  |  <a href="/changelog.html" style="color:var(--accent);text-decoration:none;">Endringslogg</a>  |  <a href="/feedback.html" style="color:var(--accent);text-decoration:none;">Gi tilbakemelding</a>  |  © 2026 Kjetil Salomonsen</footer>
+    <footer class="footer-credit">Versjon <span id="version"></span>  |  <a href="/changelog.html" style="color:var(--accent);text-decoration:none;">Endringslogg</a>  |  <a href="/feedback.html" data-i18n="index.feedback_link" style="color:var(--accent);text-decoration:none;">Gi tilbakemelding</a>  |  © 2026 Kjetil Salomonsen</footer>
     <script type="module">
-      const VERSION = 'v1.61.0';
+      const VERSION = 'v1.66.0';
       document.getElementById('version').textContent = VERSION;
     </script>
 
@@ -653,6 +648,7 @@
         <table id="medobs-modal-table" style="width:100%;border-collapse:collapse;table-layout:fixed;">
           <thead>
             <tr>
+              <th style="width:28px;"></th>
               <th id="medobs-th-navn" style="text-align:left;padding:6px 4px;font-size:0.8em;color:var(--muted);" data-i18n="index.medobs.th_navn">Navn</th>
               <th id="medobs-th-aktiv" style="width:50px;text-align:center;padding:6px 4px;font-size:0.8em;color:var(--muted);">Aktiv</th>
               <th style="width:32px;"></th>
@@ -690,234 +686,23 @@
       .medobs-ac-item .ac-city { font-size: 0.8em; color: var(--muted, #9ca3af); margin-left: 6px; }
       .medobs-ac-item .ac-fav { color: #f59e0b; margin-right: 4px; font-size: 0.85em; }
       .medobs-ac-spinner { padding: 8px 10px; font-size: 0.85em; color: var(--muted); }
+      /* Dra-og-slepp for rekkefølge — samme mønster som activity-pills i settings.html */
+      .medobs-row { transition: background 0.15s, box-shadow 0.15s, transform 0.15s; }
+      .medobs-row.is-dragging { opacity: 0.45; background: rgba(59,130,246,0.15); }
+      .medobs-row.is-touch-dragging {
+        opacity: 0.96; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+        transform: scale(1.02); position: relative; z-index: 1200;
+      }
+      .medobs-drag-handle {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 24px; height: 28px; font-size: 1.2em; color: var(--muted, #94a3b8);
+        cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
+        border-radius: 6px;
+      }
+      .medobs-drag-handle:hover, .medobs-drag-handle:active { color: var(--accent, #3b82f6); }
+      .medobs-drag-handle:active { cursor: grabbing; }
     </style>
-    <script type="module">
-      import { loadMedobs, saveMedobs } from './js/storage.js';
-      import { t } from './js/i18n.js?v=v1.61.0';
-
-      const modal = document.getElementById('medobs-modal');
-      const tbody = document.getElementById('medobs-modal-tbody');
-      const openBtn = document.getElementById('medobs-open-btn');
-      const closeBtn = document.getElementById('medobs-close-btn');
-      const applyAllBtn = document.getElementById('medobs-apply-all-btn');
-      const addRowBtn = document.getElementById('medobs-add-row-btn');
-
-      function load() {
-        return loadMedobs().map(it => ({ name: it.name || '', alias: it.alias || '', active: !!it.active }));
-      }
-
-      function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[c]); }
-
-      // Autocomplete-søk mot AO
-      let acDebounce = null;
-      let acActiveIdx = -1;
-
-      function getTokens() {
-        try { return JSON.parse(localStorage.getItem('ao_tokens') || '{}'); }
-        catch { return {}; }
-      }
-
-      async function searchObservers(query) {
-        const tokens = getTokens();
-        if (!tokens.loginToken || !tokens.authCookie) return [];
-        try {
-          const resp = await fetch('/api/ao-search-observers', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ search: query, loginToken: tokens.loginToken, authCookie: tokens.authCookie }),
-          });
-          if (!resp.ok) return [];
-          return await resp.json();
-        } catch { return []; }
-      }
-
-      function setupModalAutocomplete(inp) {
-        const td = inp.parentElement;
-        const wrap = document.createElement('div');
-        wrap.className = 'medobs-ac-wrap';
-        td.appendChild(wrap);
-        wrap.appendChild(inp);
-
-        const dropdown = document.createElement('div');
-        dropdown.className = 'medobs-ac-list';
-        wrap.appendChild(dropdown);
-
-        // Treffene fra siste søk, til piltast-/Enter-valg (DOM-tekst har ikke alias).
-        let lastResults = [];
-
-        function hideDropdown() { dropdown.classList.remove('show'); dropdown.innerHTML = ''; acActiveIdx = -1; }
-
-        function selectItem(name, alias) {
-          inp.value = name;
-          const i = Number(inp.dataset.i);
-          const l = load(); l[i].name = name; l[i].alias = alias || ''; saveMedobs(l);
-          hideDropdown();
-        }
-
-        inp.addEventListener('input', () => {
-          const i = Number(inp.dataset.i);
-          // Manuell skriving kan ikke garantere unikt treff — nullstill et evt. tidligere
-          // bekreftet alias for denne raden, så vi aldri sender et alias som ikke lenger
-          // matcher det som faktisk står i feltet.
-          const l = load(); l[i].name = inp.value; l[i].alias = ''; saveMedobs(l);
-
-          const query = inp.value.trim();
-          if (query.length < 3) { hideDropdown(); return; }
-
-          clearTimeout(acDebounce);
-          acDebounce = setTimeout(async () => {
-            dropdown.innerHTML = '<div class="medobs-ac-spinner">Søker…</div>';
-            dropdown.classList.add('show');
-            acActiveIdx = -1;
-
-            const results = await searchObservers(query);
-            dropdown.innerHTML = '';
-            if (results.length === 0) {
-              dropdown.innerHTML = '<div class="medobs-ac-spinner">Ingen treff</div>';
-              return;
-            }
-            results.sort((a, b) => (b.isCoObserver ? 1 : 0) - (a.isCoObserver ? 1 : 0));
-            lastResults = results;
-            results.forEach((user) => {
-              const item = document.createElement('div');
-              item.className = 'medobs-ac-item';
-              let html = '';
-              if (user.isCoObserver) html += '<span class="ac-fav">★</span>';
-              html += esc(user.name);
-              if (user.city) html += `<span class="ac-city">${esc(user.city)}</span>`;
-              item.innerHTML = html;
-              item.addEventListener('mousedown', (e) => { e.preventDefault(); selectItem(user.name, user.alias); });
-              dropdown.appendChild(item);
-            });
-          }, 400);
-        });
-
-        inp.addEventListener('keydown', (e) => {
-          const items = dropdown.querySelectorAll('.medobs-ac-item');
-          if (!items.length) return;
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            acActiveIdx = Math.min(acActiveIdx + 1, items.length - 1);
-            items.forEach((it, i) => it.classList.toggle('active', i === acActiveIdx));
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            acActiveIdx = Math.max(acActiveIdx - 1, 0);
-            items.forEach((it, i) => it.classList.toggle('active', i === acActiveIdx));
-          } else if (e.key === 'Enter' && acActiveIdx >= 0) {
-            e.preventDefault();
-            const user = lastResults[acActiveIdx];
-            if (user) selectItem(user.name, user.alias);
-          } else if (e.key === 'Escape') {
-            hideDropdown();
-          }
-        });
-
-        inp.addEventListener('blur', () => { setTimeout(hideDropdown, 200); });
-      }
-
-      function renderModal(focusIndex) {
-        const list = load();
-        tbody.innerHTML = '';
-
-        if (list.length === 0) {
-          const tr = document.createElement('tr');
-          tr.innerHTML = `<td colspan="3" style="padding:10px 4px;font-size:0.85em;color:var(--muted);">${t('index.medobs.empty')}</td>`;
-          tbody.appendChild(tr);
-        }
-
-        list.forEach((it, i) => {
-          const tr = document.createElement('tr');
-          tr.innerHTML = `
-            <td style="padding:4px 2px;">
-              <input type="text" data-i="${i}" value="${esc(it.name)}" autocomplete="off" placeholder="${t('index.medobs.name_placeholder')}"
-                style="width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:16px;background:var(--card-bg);color:var(--text);box-sizing:border-box;" />
-            </td>
-            <td style="text-align:center;padding:4px 2px;">
-              <input type="checkbox" data-i="${i}" ${it.active ? 'checked' : ''} style="width:20px;height:20px;" />
-            </td>
-            <td style="text-align:center;padding:4px 0;">
-              <button type="button" data-i="${i}" aria-label="Fjern person" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:1.1em;padding:4px 5px;border-radius:5px;line-height:1;" title="Fjern">✕</button>
-            </td>`;
-          tbody.appendChild(tr);
-        });
-
-        tbody.querySelectorAll('input[type="text"]').forEach(inp => {
-          setupModalAutocomplete(inp);
-        });
-        tbody.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-          cb.addEventListener('change', () => {
-            const l = load();
-            l[Number(cb.dataset.i)].active = cb.checked;
-            saveMedobs(l);
-          });
-        });
-        tbody.querySelectorAll('button[data-i]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const l = load();
-            l.splice(Number(btn.dataset.i), 1);
-            saveMedobs(l);
-            renderModal();
-          });
-        });
-
-        if (focusIndex >= 0) {
-          const inputs = tbody.querySelectorAll('input[type="text"]');
-          if (inputs[focusIndex]) inputs[focusIndex].focus();
-        }
-      }
-
-      addRowBtn.addEventListener('click', () => {
-        const l = load();
-        l.push({ name: '', alias: '', active: false });
-        saveMedobs(l);
-        renderModal(l.length - 1);
-      });
-
-      openBtn.addEventListener('click', () => {
-        renderModal();
-        modal.style.display = 'flex';
-      });
-
-      closeBtn.addEventListener('click', () => {
-        modal.style.display = 'none';
-      });
-
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.style.display = 'none';
-      });
-
-      applyAllBtn.addEventListener('click', () => {
-        const list = load();
-        const active = list.filter(m => m.active && m.name.trim()).map(m => m.name.trim());
-        if (active.length === 0) { alert('Ingen aktive medobservatører valgt.'); return; }
-
-        const obsKey = 'fugleobservasjoner_v1';
-        const raw = localStorage.getItem(obsKey);
-        if (!raw) { alert('Ingen observasjoner funnet.'); return; }
-
-        const payload = JSON.parse(raw);
-        const obs = payload.observations || [];
-        if (obs.length === 0) { alert('Ingen observasjoner funnet.'); return; }
-
-        if (!confirm(`Legg til ${active.join(', ')} på alle ${obs.length} obs?`)) return;
-
-        const coObs = Array(10).fill('');
-        active.forEach((n, i) => { if (i < 10) coObs[i] = n; });
-        obs.forEach(o => { o.coObservers = [...coObs]; });
-        payload.observations = obs;
-        localStorage.setItem(obsKey, JSON.stringify(payload));
-
-        applyAllBtn.textContent = `Oppdatert ${obs.length} obs!`;
-        applyAllBtn.style.background = '#22c55e';
-        setTimeout(() => { applyAllBtn.textContent = t('index.medobs.apply_all'); applyAllBtn.style.background = ''; }, 2500);
-      });
-
-      // Modalens rader (tomt-tilstand, placeholder) bygges i renderModal(),
-      // ikke statisk data-i18n-markup - tegn på nytt ved språkbytte.
-      document.addEventListener('i18n:language-changed', () => {
-        if (modal.style.display !== 'none') renderModal();
-      });
-    </script>
+    <script type="module" src="/js/medobs-modal.js?v=v1.66.0"></script>
 
     <!-- Modal: Flere felt (⋯-knappen ved siden av ✓ i ② Registrer art). AO-felt appen
          ellers ikke fanger: usikker artsbestemming, ikke spontan, privat kommentar,
@@ -967,6 +752,14 @@
             <span data-i18n-html="index.extra.private_comment_label">Privat kommentar <span style="opacity:0.8;">(kun synlig for deg selv)</span></span>
             <textarea id="extra-private-comment" rows="3" style="width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid rgba(148,163,184,0.15);background:rgba(255,255,255,0.02);color:var(--text);box-sizing:border-box;"></textarea>
           </label>
+          <div class="prosjekt-felt" style="margin:0;">
+            <label for="extra-project" style="display:block;color:var(--muted);font-size:0.85em;margin:0;"><span data-i18n="index.extra.project_label">Prosjekt</span> <span style="opacity:0.8;" data-i18n="index.extra.project_hint">(huskes til neste funn)</span></label>
+            <div class="prosjekt-rad">
+              <input id="extra-project" type="text" autocomplete="off" placeholder="Søk etter AO-prosjekt" data-i18n-attr="placeholder:index.extra.project_placeholder" />
+              <button type="button" id="extra-project-clear" class="btn-ghost prosjekt-fjern" hidden aria-label="Fjern prosjekt">✕</button>
+            </div>
+            <ul id="extra-project-list" class="prosjekt-liste" hidden></ul>
+          </div>
           <div>
             <label style="display:block;color:var(--muted);font-size:0.85em;margin:0 0 4px 0;" data-i18n="index.extra.photo_label">Bilde</label>
             <input id="extra-photo" type="file" accept="image/*" hidden />
@@ -975,7 +768,7 @@
                  modul-instansen direkte. -->
             <input type="hidden" id="extra-photo-value" />
             <div style="display:flex;gap:8px;">
-              <button type="button" id="extra-photo-pick-btn" class="btn-ghost" style="flex:1;" data-i18n="index.extra.photo_pick">📁 Velg bilde</button>
+              <button type="button" id="extra-photo-pick-btn" class="btn-ghost" style="flex:1;" data-i18n="index.extra.photo_pick">📷 Velg bilde</button>
               <button type="button" id="extra-photo-paste-btn" class="btn-ghost skjult" style="flex:1;" data-i18n="index.common.paste">📋 Lim inn</button>
             </div>
             <div id="extra-photo-preview-wrap" style="display:none;margin-top:8px;">
@@ -1008,73 +801,7 @@
         border: 1.5px solid var(--card-bg, #111827);
       }
     </style>
-    <script type="module">
-      import { initPhotoPicker } from './js/photo-picker.js?v=v1.61.0';
-
-      const extraModal = document.getElementById('extra-fields-modal');
-      const extraOpenBtn = document.getElementById('extra-fields-open-btn');
-      const extraCloseBtn = document.getElementById('extra-fields-close-btn');
-      const extraFieldEls = [
-        document.getElementById('extra-uncertain'),
-        document.getElementById('extra-not-spontaneous'),
-        document.getElementById('extra-interesting'),
-        document.getElementById('extra-not-refound'),
-        document.getElementById('extra-not-found'),
-      ];
-      const extraPrivateComment = document.getElementById('extra-private-comment');
-      const extraComment = document.getElementById('extra-comment');
-      const extraHideUntil = document.getElementById('extra-hide-until');
-      const extraPhotoValue = document.getElementById('extra-photo-value');
-
-      const extraPhotoPicker = initPhotoPicker({
-        fileInput: document.getElementById('extra-photo'),
-        pickBtn: document.getElementById('extra-photo-pick-btn'),
-        pasteBtn: document.getElementById('extra-photo-paste-btn'),
-        editBtn: document.getElementById('extra-photo-edit-btn'),
-        previewWrap: document.getElementById('extra-photo-preview-wrap'),
-        previewImg: document.getElementById('extra-photo-preview'),
-        removeBtn: document.getElementById('extra-photo-remove-btn'),
-      }, () => extraModal.style.display === 'flex', (value) => {
-        extraPhotoValue.value = value || '';
-        updateExtraFieldsBadge();
-      });
-
-      function updateExtraFieldsBadge() {
-        const antallSatt = extraFieldEls.filter((el) => el.checked).length
-          + (extraPrivateComment.value.trim() ? 1 : 0)
-          + (extraComment.value.trim() ? 1 : 0)
-          + (extraHideUntil.value ? 1 : 0)
-          + (extraPhotoValue.value ? 1 : 0);
-        extraOpenBtn.classList.toggle('has-extra', antallSatt > 0);
-      }
-
-      extraFieldEls.forEach((el) => el.addEventListener('change', updateExtraFieldsBadge));
-      extraPrivateComment.addEventListener('input', updateExtraFieldsBadge);
-      extraComment.addEventListener('input', updateExtraFieldsBadge);
-      extraHideUntil.addEventListener('change', updateExtraFieldsBadge);
-
-      // observation-commit.js nullstiller feltene ved ✓ og varsler via dette eventet.
-      document.addEventListener('obs:extra-felt-nullstilt', () => {
-        extraPhotoPicker.resetToUntouched();
-        updateExtraFieldsBadge();
-      });
-
-      function openModal() {
-        extraModal.style.display = 'flex';
-      }
-      function closeModal() {
-        extraModal.style.display = 'none';
-      }
-
-      extraOpenBtn.addEventListener('click', openModal);
-      extraCloseBtn.addEventListener('click', closeModal);
-      extraModal.addEventListener('click', (e) => {
-        if (e.target === extraModal) closeModal();
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && extraModal.style.display === 'flex') closeModal();
-      });
-    </script>
+    <script type="module" src="/js/extra-fields-modal.js?v=v1.66.0"></script>
 
     <!-- Modal: Rediger observasjon (✎-knappen i observasjonslisten). Erstatter tidligere
          navigering til edit.html — samme felt, men som modal i stedet for egen side.
@@ -1179,11 +906,19 @@
           <label style="display:block;color:var(--muted);font-size:0.85em;margin:8px 0 0 0;"><span data-i18n-html="index.extra.private_comment_label">Privat kommentar <span style="opacity:0.8;">(kun synlig for deg selv)</span></span>
             <textarea id="em-private-comment" rows="2" style="width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid rgba(148,163,184,0.15);background:rgba(255,255,255,0.02);color:var(--text);box-sizing:border-box;"></textarea>
           </label>
+          <div class="prosjekt-felt" style="margin:8px 0 0 0;">
+            <label for="em-project" style="display:block;color:var(--muted);font-size:0.85em;margin:0;"><span data-i18n="index.extra.project_label">Prosjekt</span> <span style="opacity:0.8;" data-i18n="index.extra.project_hint">(huskes til neste funn)</span></label>
+            <div class="prosjekt-rad">
+              <input id="em-project" type="text" autocomplete="off" placeholder="Søk etter AO-prosjekt" data-i18n-attr="placeholder:index.extra.project_placeholder" />
+              <button type="button" id="em-project-clear" class="btn-ghost prosjekt-fjern" hidden aria-label="Fjern prosjekt">✕</button>
+            </div>
+            <ul id="em-project-list" class="prosjekt-liste" hidden></ul>
+          </div>
 
           <label style="display:block;color:var(--muted);font-size:0.85em;margin:10px 0 4px 0;" data-i18n="index.extra.photo_label">Bilde</label>
           <input id="em-photo" type="file" accept="image/*" hidden />
           <div style="display:flex;gap:8px;">
-            <button type="button" id="em-photo-pick-btn" class="btn-ghost" style="flex:1;" data-i18n="index.extra.photo_pick">📁 Velg bilde</button>
+            <button type="button" id="em-photo-pick-btn" class="btn-ghost" style="flex:1;" data-i18n="index.extra.photo_pick">📷 Velg bilde</button>
             <button type="button" id="em-photo-paste-btn" class="btn-ghost skjult" style="flex:1;" data-i18n="index.common.paste">📋 Lim inn</button>
           </div>
           <div id="em-photo-preview-wrap" style="display:none;margin-top:8px;">

@@ -11,6 +11,10 @@ const SPECIES_CACHE_TTL = 365 * 24 * 60 * 60 * 1000; // 1 år
 
 // Cache for private lokasjoner
 const PRIVATE_SITES_KEY = 'ao_private_sites';
+// AO3-rådata (polygon, nøyaktighet) for brukerens egne lokaliteter, per konto. Egen nøkkel fordi
+// PRIVATE_SITES_KEY fylles fra AOs brukerliste, som mangler polygon. Bare på denne enheten:
+// den felles lokale basen på serveren deles av alle brukere og skal aldri ha andres private.
+const EGNE_RAW_KEY = 'ao_egne_raw_v1';
 const PRIVATE_SITES_TTL = 24 * 60 * 60 * 1000; // 24 timer
 // En TOM cache får mye kortere levetid enn en full. To grunner:
 //
@@ -79,9 +83,30 @@ export function getCachedPrivateSites() {
     const { ts, sites, konto } = JSON.parse(item);
     if (konto && !sammeKontoKontekst(konto)) return [];
     if (Date.now() - ts > PRIVATE_SITES_TTL) return [];
-    return Array.isArray(sites) ? sites : [];
+    if (!Array.isArray(sites)) return [];
+    const raw = hentEgneRaw();
+    return sites.map(s => (s && !s.raw && raw[s.id] ? { ...s, raw: raw[s.id] } : s));
   } catch {
     return [];
+  }
+}
+
+function hentEgneRaw() {
+  try {
+    const { konto, raw } = JSON.parse(localStorage.getItem(EGNE_RAW_KEY) || '{}');
+    return konto && sammeKontoKontekst(konto) && raw ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function lagreEgneRaw(sites) {
+  try {
+    const raw = hentEgneRaw();
+    sites.forEach(s => { if (s && s.id != null && s.raw) raw[s.id] = s.raw; });
+    localStorage.setItem(EGNE_RAW_KEY, JSON.stringify({ konto: kontoKontekst(), raw }));
+  } catch {
+    // Full eller utilgjengelig localStorage: polygonet kommer da fra AO neste gang i stedet
   }
 }
 
@@ -255,7 +280,8 @@ export async function searchSpecies(term, includeSubtaxa = false, speciesGroup =
     return [];
   }
 
-  const gruppe = String(speciesGroup || '8') === '11' ? '11' : '8';
+  const rawGroup = String(speciesGroup || '8').trim();
+  const gruppe = /^\d+$/.test(rawGroup) ? rawGroup : '8';
 
   // Cache-nøkkel: behold eksisterende format for fugl ('8'), prefiks for andre grupper
   const baseKey = `${q.toLowerCase()}::${includeSubtaxa ? 'sub' : 'nosub'}`;
@@ -300,6 +326,22 @@ async function tryAutoRelogin() {
 }
 
 /**
+ * Når kartet svarer fra den lokale basen (data.lokal), mangler brukerens egne private
+ * lokaliteter polygon. Hent dem fra AO i bakgrunnen og meld fra med en hendelse som
+ * map.js fletter inn. Blokkerer aldri det raske svaret.
+ */
+function hentEgneIBakgrunnen(url, headers, konto) {
+  fetch(`${url}&kilde=egne`, { headers })
+    .then(r => (r.ok ? r.json() : null))
+    .then(d => {
+      if (!d || !Array.isArray(d.sites) || !d.sites.length || !sammeKontoKontekst(konto)) return;
+      lagreEgneRaw(d.sites); // neste gang kommer polygonet med en gang, fra getCachedPrivateSites()
+      window.dispatchEvent(new CustomEvent('ao_egne_lokaliteter', { detail: { sites: d.sites } }));
+    })
+    .catch(() => {});
+}
+
+/**
  * Hent AO-lokaliteter nær posisjon
  * @param {number} lat - Breddegrad
  * @param {number} lon - Lengdegrad
@@ -339,6 +381,7 @@ export async function fetchAoSites(lat, lon, sizeMeters = 1000, isRetry = false)
 
   const data = await resp.json();
   if (!data || !sammeKontoKontekst(konto)) return [];
+  if (data.lokal && hadTokens) hentEgneIBakgrunnen(url, headers, konto);
 
   // Håndter refreshed auth cookie / rotert logintoken hvis mottatt
   if (data.refreshedAuthCookie || data.refreshedLoginToken) {
@@ -361,14 +404,9 @@ export async function fetchAoSites(lat, lon, sizeMeters = 1000, isRetry = false)
     if (!sammeKontoKontekst(konto)) return [];
     if (reloginOk) {
       return fetchAoSites(lat, lon, sizeMeters, true);
-    } else {
-      console.log('[AO] Auto-relogin feilet - bruker må logge inn manuelt');
-      try {
-        localStorage.removeItem('ao_tokens');
-      } catch (e) {
-        // Ignorer feil ved fjerning
-      }
     }
+    // Nettbrudd eller et uforståelig svar betyr ikke at sesjonen er utløpt.
+    // Behold tokenene; bare eksplisitt utlogging eller kontobytte skal fjerne dem.
   }
 
   if (!data || !Array.isArray(data.sites)) {
@@ -433,6 +471,7 @@ export async function fetchAoSitesByBounds(bounds, isRetry = false) {
 
   const data = await resp.json();
   if (!data || !sammeKontoKontekst(konto)) return [];
+  if (data.lokal && hadTokens) hentEgneIBakgrunnen(url, headers, konto);
 
   if (data.refreshedAuthCookie || data.refreshedLoginToken) {
     const savedTokens = oppdaterAoTokensFraRespons(data);
@@ -448,13 +487,8 @@ export async function fetchAoSitesByBounds(bounds, isRetry = false) {
     if (!sammeKontoKontekst(konto)) return [];
     if (reloginOk) {
       return fetchAoSitesByBounds(bounds, true);
-    } else {
-      try {
-        localStorage.removeItem('ao_tokens');
-      } catch (e) {
-        // Ignorer feil ved fjerning
-      }
     }
+    // Et usikkert gjeninnloggingsforsøk skal ikke slette lagret sesjon.
   }
 
   if (!data || !Array.isArray(data.sites)) return [];
@@ -516,6 +550,8 @@ export async function fetchAoSitesCached(lat, lon, radiusMeters) {
     return dist != null && dist <= BBOX_CACHE_MATCH_DISTANCE_M;
   });
   if (hit) {
+    // Svar fra lokal base mangler egne lokaliteters polygon; hent dem også ved cache-treff.
+    if (hit.sites.some(s => s && s._source === 'local_db')) fetchAoSites(lat, lon, radiusMeters).catch(() => {});
     return hit.sites;
   }
 
@@ -691,21 +727,105 @@ export async function loadActivities() {
   return await resp.json();
 }
 
-let _pattedyrListerCache = null;
+const FALLBACK_SPECIES_GROUPS_INDEX = {
+  defaultGroupId: '8',
+  groups: [
+    {
+      id: '8',
+      nameNb: 'Fugler',
+      nameNn: 'Fuglar',
+      icon: '🦉',
+      enabled: true,
+      requiresPrivateSite: false,
+      hasOfflineSpecies: true,
+      csvTemplate: 'bird',
+      listsFile: '/data/activities.json',
+    },
+    {
+      id: '11',
+      nameNb: 'Pattedyr',
+      nameNn: 'Pattedyr',
+      icon: '🦌',
+      enabled: true,
+      requiresPrivateSite: true,
+      hasOfflineSpecies: false,
+      csvTemplate: 'standard',
+      listsFile: '/data/artsgrupper/gruppe_11.json',
+    },
+  ],
+};
+
+let _speciesGroupsIndexCache = null;
+const _speciesGroupListsCache = new Map();
 
 /**
- * Last verdilister (aktiviteter, alder, kjønn m.m.) for valgt artsgruppe.
- * @param {string|number} speciesGroup - '8' (fugl) eller '11' (pattedyr)
+ * Last artsgruppe-registeret fra /data/artsgrupper/index.json (med trygg fallback).
+ * @returns {Promise<{defaultGroupId: string, groups: Array<Object>}>}
+ */
+export async function loadSpeciesGroupsIndex() {
+  if (_speciesGroupsIndexCache) return _speciesGroupsIndexCache;
+  try {
+    const resp = await fetch('/data/artsgrupper/index.json');
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && Array.isArray(data.groups) && data.groups.length > 0) {
+        _speciesGroupsIndexCache = data;
+        return _speciesGroupsIndexCache;
+      }
+    }
+  } catch (e) {
+    console.warn('Kunne ikke laste artsgruppe-registeret, bruker fallback:', e);
+  }
+  _speciesGroupsIndexCache = FALLBACK_SPECIES_GROUPS_INDEX;
+  return _speciesGroupsIndexCache;
+}
+
+/**
+ * Last verdilister (aktiviteter, alder/stadium, kjønn, enheter, funnmåter) for valgt artsgruppe.
+ * Fungerer for alle aktiverte artsgrupper definert i /data/artsgrupper/index.json.
+ * @param {string|number} speciesGroup - Artsgruppe-ID (f.eks. '8' = fugl, '11' = pattedyr)
  * @returns {Promise<Object>}
  */
 export async function loadSpeciesGroupLists(speciesGroup = '8') {
-  if (String(speciesGroup) === '11') {
-    if (!_pattedyrListerCache) {
-      const resp = await fetch('/data/pattedyr_lister.json');
-      _pattedyrListerCache = await resp.json();
-    }
-    return _pattedyrListerCache;
+  const raw = String(speciesGroup || '8').trim();
+  const gid = /^\d+$/.test(raw) ? raw : '8';
+
+  if (gid === '8') {
+    const activities = await loadActivities();
+    return { speciesGroupId: 8, name: 'Fugler', activities };
   }
-  const activities = await loadActivities();
-  return { speciesGroupId: 8, name: 'Fugler', activities };
+
+  if (_speciesGroupListsCache.has(gid)) {
+    return _speciesGroupListsCache.get(gid);
+  }
+
+  const index = await loadSpeciesGroupsIndex();
+  const meta = (index.groups || []).find(g => String(g.id) === gid);
+  const candidates = [];
+  if (meta && meta.listsFile) candidates.push(meta.listsFile);
+  candidates.push(`/data/artsgrupper/gruppe_${gid}.json`);
+  if (gid === '11') candidates.push('/data/pattedyr_lister.json');
+
+  for (const url of [...new Set(candidates)]) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const data = await resp.json();
+        _speciesGroupListsCache.set(gid, data);
+        return data;
+      }
+    } catch (_) {
+      // Prøv neste kandidat
+    }
+  }
+
+  return {
+    speciesGroupId: Number(gid),
+    name: (meta && meta.nameNb) || `Artsgruppe ${gid}`,
+    activities: [],
+    stages: [],
+    genders: [],
+    units: [],
+    discoveryMethods: [],
+  };
 }
