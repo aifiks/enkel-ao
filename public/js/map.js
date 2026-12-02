@@ -119,9 +119,64 @@ const rawGroupParam = mapUrlParams.get('speciesGroup') || data.speciesGroup || '
 const activeSpeciesGroup = /^\d+$/.test(String(rawGroupParam).trim()) ? String(rawGroupParam).trim() : '8';
 const onlyOwnPrivateSites = mapUrlParams.get('mode') === 'private' || activeSpeciesGroup !== '8';
 
-function hentAlleEgnePrivateLokaliteter() {
+const PRIVATE_SHAPES_CACHE_KEY = 'ao_private_shapes_v1';
+const privateShapeCache = new Map();
+const privateShapeFetchedIds = new Set();
+
+(function lastLagredePrivateFormer() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRIVATE_SHAPES_CACHE_KEY) || '{}');
+    if (raw && typeof raw === 'object') {
+      Object.entries(raw).forEach(([sid, form]) => {
+        if (form && typeof form === 'object') {
+          privateShapeCache.set(String(sid), form);
+          privateShapeFetchedIds.add(String(sid));
+        }
+      });
+    }
+  } catch (_) {}
+})();
+
+function lagrePrivateFormerTilCache() {
+  try {
+    const obj = {};
+    const entries = Array.from(privateShapeCache.entries()).slice(-500);
+    entries.forEach(([sid, form]) => {
+      obj[sid] = form;
+    });
+    localStorage.setItem(PRIVATE_SHAPES_CACHE_KEY, JSON.stringify(obj));
+  } catch (_) {}
+}
+
+function berikEgneLokaliteterMedFormer(liste, { tillatUbekreftetRadius = false } = {}) {
+  return liste.map((site) => {
+    const sid = site && site.id != null ? String(site.id) : '';
+    const form = sid ? privateShapeCache.get(sid) : null;
+    if (form) {
+      const raw = { ...(site.raw || {}) };
+      if (Array.isArray(form.polygon) && form.polygon.length >= 3) {
+        raw.isPolygon = true;
+        raw.polygonCoordinates = form.polygon;
+      } else if (typeof form.radius === 'number' && form.radius > 0) {
+        raw.accuracy = form.radius;
+      } else if (typeof site.acc === 'number' && site.acc > 0 && !(raw.accuracy > 0)) {
+        raw.accuracy = site.acc;
+      }
+      return { ...site, acc: form.radius ?? site.acc, raw };
+    }
+    if (tillatUbekreftetRadius && typeof site.acc === 'number' && site.acc > 0) {
+      const raw = { ...(site.raw || {}) };
+      if (!(raw.accuracy > 0)) raw.accuracy = site.acc;
+      return { ...site, raw };
+    }
+    return site;
+  });
+}
+
+function hentAlleEgnePrivateLokaliteter(options = {}) {
   if (!hasActiveAoLogin()) return [];
-  return getCachedPrivateSites().map((site) => ({ ...site, isMine: true, isPrivate: true }));
+  const egne = getCachedPrivateSites().map((site) => ({ ...site, isMine: true, isPrivate: true }));
+  return berikEgneLokaliteterMedFormer(egne, options);
 }
 
 const startLokaliteter = Array.isArray(data.sites) ? data.sites : [];
@@ -1349,37 +1404,14 @@ const lokalitetsstatus = document.getElementById('map-sites-status');
 
 map.on('moveend', handleMapMoveEnd);
 
-const privateShapeCache = new Map();
-const privateShapeFetchedIds = new Set();
-
-function berikEgneLokaliteterMedFormer(liste) {
-  return liste.map((site) => {
-    const sid = site && site.id != null ? String(site.id) : '';
-    const form = sid ? privateShapeCache.get(sid) : null;
-    const acc = (form && typeof form.radius === 'number' && form.radius > 0)
-      ? form.radius
-      : (typeof site.acc === 'number' && site.acc > 0 ? site.acc : null);
-    if (!form && acc == null) return site;
-    const raw = { ...(site.raw || {}) };
-    if (form && Array.isArray(form.polygon) && form.polygon.length >= 3) {
-      raw.isPolygon = true;
-      raw.polygonCoordinates = form.polygon;
-    }
-    if (acc != null && !(raw.accuracy > 0)) {
-      raw.accuracy = acc;
-    }
-    return { ...site, acc: acc ?? site.acc, raw };
-  });
-}
-
 async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
-  if (isOfflineMode() || map.getZoom() < 12) return;
+  if (isOfflineMode() || map.getZoom() < 12) return false;
   const bounds = map.getBounds();
   const north = bounds.getNorth();
   const south = bounds.getSouth();
   const east = bounds.getEast();
   const west = bounds.getWest();
-  if (north - south > 0.5 || east - west > 1.0) return;
+  if (north - south > 0.5 || east - west > 1.0) return false;
 
   const mangler = liste
     .filter((s) => s && s.id != null && typeof s.lat === 'number' && typeof s.lon === 'number')
@@ -1389,7 +1421,7 @@ async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
     .filter((sid) => /^\d+$/.test(sid) && !privateShapeFetchedIds.has(sid))
     .slice(0, 200);
 
-  if (!mangler.length) return;
+  if (!mangler.length) return false;
   mangler.forEach((sid) => privateShapeFetchedIds.add(sid));
 
   try {
@@ -1403,21 +1435,27 @@ async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
     const resp = await fetch(`/api/private-site-shapes?${qs.toString()}`);
     if (!resp.ok) {
       mangler.forEach((sid) => privateShapeFetchedIds.delete(sid));
-      return;
+      return false;
     }
     const data = await resp.json();
     const shapes = (data && data.shapes) || {};
     let oppdatert = false;
-    Object.entries(shapes).forEach(([sid, form]) => {
+    mangler.forEach((sid) => {
+      const form = shapes[sid] || { polygon: null, radius: null };
       privateShapeCache.set(sid, form);
       oppdatert = true;
     });
-    if (oppdatert && seq === fetchSeq) {
-      renderSites(berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter()), { fitToBounds: false });
+    if (oppdatert) {
+      lagrePrivateFormerTilCache();
     }
+    if (oppdatert && seq === fetchSeq) {
+      renderSites(hentAlleEgnePrivateLokaliteter({ tillatUbekreftetRadius: true }), { fitToBounds: false });
+    }
+    return oppdatert;
   } catch (_) {
     mangler.forEach((sid) => privateShapeFetchedIds.delete(sid));
     // Best-effort: ved feil vises fortsatt punkt og nøyaktighet fra cachen
+    return false;
   }
 }
 
@@ -1435,9 +1473,12 @@ async function hentOgTegnLokaliteter(center, seq) {
       }
     }
     if (seq !== fetchSeq) return;
-    const egne = berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter());
-    renderSites(egne, { fitToBounds: false });
-    hentFormerForSynligeEgneLokaliteter(egne, seq);
+    const kanHenteFormer = !isOfflineMode() && map.getZoom() >= 12;
+    const egne = hentAlleEgnePrivateLokaliteter({ tillatUbekreftetRadius: !kanHenteFormer });
+    const hentetNye = kanHenteFormer ? await hentFormerForSynligeEgneLokaliteter(egne, seq) : false;
+    if (!hentetNye && seq === fetchSeq) {
+      renderSites(hentAlleEgnePrivateLokaliteter({ tillatUbekreftetRadius: true }), { fitToBounds: false });
+    }
     return;
   }
 
@@ -1502,7 +1543,7 @@ function handleMapMoveEnd() {
   moveendTimer = setTimeout(async () => {
     const center = map.getCenter();
     if (onlyOwnPrivateSites && !isOfflineMode()) {
-      hentFormerForSynligeEgneLokaliteter(berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter()), fetchSeq);
+      hentFormerForSynligeEgneLokaliteter(hentAlleEgnePrivateLokaliteter(), fetchSeq);
     }
     const moved = haversine(lastFetchedCenter.lat, lastFetchedCenter.lon, center.lat, center.lng);
     if (moved != null && moved < MIN_REFETCH_DISTANCE_M) return;
