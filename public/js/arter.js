@@ -14,7 +14,7 @@ import {
   loadSpeciesGroupsIndex,
   loadSpeciesGroupLists,
   hasActiveAoLogin,
-} from './api.js?v=v1.66.0';
+} from './api.js?v=v1.69.7';
 import {
   loadObservations,
   saveObservations,
@@ -31,52 +31,52 @@ import {
   loadAllowEstimatedCount,
   leggTilMedobservatorer,
   isNynorsk,
-} from './storage.js?v=v1.66.0';
+} from './storage.js?v=v1.69.7';
 import {
   setStatus,
   setLocationStatus,
   showToast,
   showOfflineNotAvailableDialog,
   MODE_SPLASH_DURATION_MS,
-} from './ui.js?v=v1.66.0';
-import { t, applyTranslations } from './i18n.js?v=v1.66.0';
+} from './ui.js?v=v1.69.7';
+import { t, applyTranslations } from './i18n.js?v=v1.69.7';
 import {
   DEFAULT_MAP_CENTER,
   setAoSiteSuggestions,
   openMapPage,
   updateCreateSiteBtnVisibility,
   initCreateSite,
-} from './location.js?v=v1.66.0';
-import { renderObservations, showGroupEditModal } from './observations.js?v=v1.66.0';
+} from './location.js?v=v1.69.7';
+import { renderObservations, showGroupEditModal } from './observations.js?v=v1.69.7';
 import { getVisitTimeSpan, isVisitLocked, getObservationVisitKey } from './visits.js';
-import { updateSectionStates, pulseSearchFieldAndFocus } from './form-state.js?v=v1.66.0';
+import { updateSectionStates, pulseSearchFieldAndFocus } from './form-state.js?v=v1.69.7';
 import {
   fetchResults,
   renderResults,
   chooseItem,
   updateSubtaxaCheckboxState,
-} from './species-search.js?v=v1.66.0';
-import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.66.0';
+} from './species-search.js?v=v1.69.7';
+import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.69.7';
 import {
   handleCopyAndOpen,
   handleClear,
   handleDirectSend,
   oppdaterAoKoHint,
   aoSendingPagar,
-} from './export-operations.js?v=v1.66.0';
+} from './export-operations.js?v=v1.69.7';
 import { openShareDialog } from './share.js';
-import { initAutocomplete } from './autocomplete.js?v=v1.66.0';
-import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.66.0';
+import { initAutocomplete } from './autocomplete.js?v=v1.69.7';
+import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.69.7';
 import {
   getNetworkMode,
   cycleNetworkMode,
   isOfflineMode,
   syncNetworkModeToServiceWorker,
-} from './offline-db.js?v=v1.66.0';
-import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.66.0';
+} from './offline-db.js?v=v1.69.7';
+import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.69.7';
 import { checkRarity } from './rarity.js';
-import { fyllArtsgruppeSkjema, artsgruppeVisningsnavn } from './gruppe-skjema.js?v=v1.66.0';
-import { initArtsgruppeVelger, urlForArtsgruppe } from './species-group-nav.js?v=v1.66.0';
+import { fyllArtsgruppeSkjema, artsgruppeVisningsnavn } from './gruppe-skjema.js?v=v1.69.7';
+import { initArtsgruppeVelger, urlForArtsgruppe } from './species-group-nav.js?v=v1.69.7';
 
 // ============================================================
 // Tilstand

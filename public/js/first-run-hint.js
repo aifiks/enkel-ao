@@ -9,7 +9,7 @@
  */
 
 import { loadObservations } from './storage.js';
-import { t } from './i18n.js?v=v1.66.0';
+import { t } from './i18n.js?v=v1.69.7';
 
 export const HINT_ID = 'start-with-location-v1';
 const COOKIE_NAME = 'enkelAoHintRead';

@@ -6,8 +6,8 @@
 
 // Versjonert: bilde-rediger-modal.js er ny, og drar i sin tur inn bilde-editor.js.
 // Se «Versjonering» i CLAUDE.md — en stale kopi her ville tatt hele velgeren.
-import { apneBildeRedigering } from './bilde-rediger-modal.js?v=v1.66.0';
-import { t } from './i18n.js?v=v1.66.0';
+import { apneBildeRedigering } from './bilde-rediger-modal.js?v=v1.69.7';
+import { t } from './i18n.js?v=v1.69.7';
 
 const MAX_SIDE = 1600;
 
