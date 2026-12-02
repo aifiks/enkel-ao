@@ -2,7 +2,7 @@
  * Observasjons-modul for validering, lagring og aktivitets-pills
  */
 
-import { defaultCoObservers, loadActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName } from './storage.js?v=v1.66.0';
+import { defaultCoObservers, loadActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName, loadRoundTime5 } from './storage.js?v=v1.66.0';
 import { showToast } from './ui.js';
 import { t } from './i18n.js?v=v1.66.0';
 import { toLocalISOString } from './utils.js';
@@ -11,12 +11,29 @@ import { celebrateRareFind } from './celebrate.js';
 import { lagretProsjekt } from './project-picker.js?v=v1.66.0';
 import { isValidPairCount } from './form-state.js?v=v1.66.0';
 
+/**
+ * Rund et tidspunkt til nærmeste 5 minutter (sekunder nulles). Ville det
+ * gitt et tidspunkt etter `naa`, rundes det ned i stedet: AO avviser funn
+ * med tid frem i tid, og en sending rett etter registreringen ville feilet.
+ * @param {Date} dato
+ * @param {Date} [naa]
+ * @returns {Date}
+ */
+export function rundTilFemMinutter(dato, naa = new Date()) {
+  const femMin = 5 * 60 * 1000;
+  const nearmeste = new Date(Math.round(dato.getTime() / femMin) * femMin);
+  if (nearmeste <= naa) return nearmeste;
+  return new Date(Math.floor(dato.getTime() / femMin) * femMin);
+}
+
 function getObservationTimestamp() {
   const isAfterMode = localStorage.getItem('afterRegistrationMode') === '1';
 
   if (!isAfterMode) {
-    // Feltmodus: bruk nå (lokal tid)
-    return toLocalISOString(new Date());
+    // Feltmodus: bruk nå (lokal tid), eventuelt rundet til nærmeste 5 minutter.
+    // Etterregistrering bruker tida brukeren selv skrev, og rundes aldri.
+    const naa = new Date();
+    return toLocalISOString(loadRoundTime5() ? rundTilFemMinutter(naa, naa) : naa);
   }
 
   // Etterregistreringsmodus: bruk valgt dato/tid

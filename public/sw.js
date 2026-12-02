@@ -10,6 +10,8 @@ const STATIC_ASSETS = [
 '/',
 '/index.html',
 '/arter.html',
+'/mine-arter.html',
+'/vilkar.html',
 '/map.html',
 '/settings.html',
 '/profil.html',
@@ -38,6 +40,7 @@ const STATIC_ASSETS = [
 '/js/theme.js',
 '/js/main.js',
 '/js/arter.js',
+'/js/force-update.js',
 '/js/gruppe-skjema.js',
 '/js/species-group-nav.js',
 '/js/medobs-modal.js',
@@ -204,6 +207,7 @@ self.registration.showNotification(title, {
 body: data.body || '',
 icon: '/icon-192.png',
 tag: data.tag || 'nyheter',
+renotify: Boolean(data.renotify),
 data: { url: data.url || '/' },
 }),
 );
@@ -220,8 +224,11 @@ const vinduer = await self.clients.matchAll({ type: 'window', includeUncontrolle
 for (const vindu of vinduer) {
 if (new URL(vindu.url).origin === self.location.origin && 'focus' in vindu) {
 await vindu.focus();
-if ('navigate' in vindu && vindu.url !== url) {
-try { await vindu.navigate(url); } catch { /* ukontrollert vindu */ }
+if (vindu.url !== url) {
+vindu.postMessage({ type: 'aapne-url', url });
+if ('navigate' in vindu) {
+try { await vindu.navigate(url); } catch { /* beskjeden over dekker dette */ }
+}
 }
 return;
 }

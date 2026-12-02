@@ -65,6 +65,7 @@ from src import adminsti
 from src import feedback_store
 from src import medobs_store
 from src import push_varsel
+from src import ao_meldingsvakt
 from src import share_store
 from src import fellestur_store
 from src import fellestur_peer
@@ -77,7 +78,7 @@ from src.ao_import_httpx import (AO2_DRIFTSFEIL, Ao2ImportUavklart, Ao2Utilgjeng
                                  fetch_ao_notifications_preview)
 from src.ao3_import import logg_inn_pa_ao3, send_via_ao3
 from src.ao_sightings import fetch_my_sightings, fetch_raw_row
-from src.ao_species_stats import hent_mine_artstall
+from src.ao_species_stats import hent_mine_artstall, hent_mine_arter
 from src.ao_projects import hent_prosjekter
 from src import ao_edit
 from src.ao_coobserver import fjern_meg
@@ -270,6 +271,9 @@ _MAX_BODY_PER_PATH = {
     # Et PushSubscription-objekt er et endepunkt (<1 KB) og to korte nøkler
     '/api/push-subscribe': 4 * 1024,
     '/api/push-unsubscribe': 4 * 1024,
+    '/api/ao-meldingsvakt-paa': 4 * 1024,
+    '/api/ao-meldingsvakt-av': 4 * 1024,
+    '/api/ao-meldingsvakt-status': 4 * 1024,
     _ARBEIDSLISTE_API: arbeidsliste_store.MAKS_BODY_BYTES + 1024,
     _ARBEIDSLISTE_API + '/innlogging': 4096,
     _ARBEIDSLISTE_API + '/slett': 1024,
@@ -406,6 +410,10 @@ class Handler(SimpleHTTPRequestHandler):
             self._handle_ao_my_species_stats_post()
             return
 
+        if parsed.path == '/api/ao-my-species-list':
+            self._handle_ao_my_species_list_post()
+            return
+
         if parsed.path == '/api/ao-projects':
             self._handle_ao_projects_post()
             return
@@ -500,6 +508,18 @@ class Handler(SimpleHTTPRequestHandler):
 
         if parsed.path == '/api/push-unsubscribe':
             self._handle_push_unsubscribe_post()
+            return
+
+        if parsed.path == '/api/ao-meldingsvakt-paa':
+            self._handle_meldingsvakt_paa_post()
+            return
+
+        if parsed.path == '/api/ao-meldingsvakt-av':
+            self._handle_meldingsvakt_av_post()
+            return
+
+        if parsed.path == '/api/ao-meldingsvakt-status':
+            self._handle_meldingsvakt_status_post()
             return
 
         if parsed.path == '/api/feedback':
@@ -1158,14 +1178,35 @@ class Handler(SimpleHTTPRequestHandler):
             logger.error(f'[AO-PROSJEKT] Kunne ikke hente prosjekter: {e}')
             self._send_json({'projects': [], 'needsLogin': False}, status=200)
 
+    def _med_ao_fornyelse(self, login_token, auth_cookie, hent):
+        """
+        Kjør `hent(auth_cookie)`. Svarer den needsLogin (død sesjon), fornyes sesjonen
+        ÉN gang med logintokenet (`_full_relogin`, med gjenbruks-cachen) og kallet
+        prøves på nytt. Returnerer `(resultat, fornyet_cookie, fornyet_token)`;
+        de to siste sendes til klienten så den lagrer dem.
+        """
+        resultat = hent(auth_cookie)
+        if not (isinstance(resultat, dict) and resultat.get('needsLogin')) or not login_token:
+            return resultat, None, None
+        from src.api_handlers import _full_relogin
+        user_id = login_token.split(':')[0] if ':' in login_token else None
+        ny_cookie, nytt_token = _full_relogin(user_id, login_token, client_ip=self._client_ip())
+        if not ny_cookie:
+            return {'needsLogin': True}, None, nytt_token
+        return hent(ny_cookie), ny_cookie, nytt_token
+
+    @staticmethod
+    def _legg_til_fornyelse(svar, cookie, token):
+        if cookie:
+            svar['refreshedAuthCookie'] = cookie
+        if token:
+            svar['refreshedLoginToken'] = token
+        return svar
+
     def _handle_ao_my_species_stats_post(self):
         """
         Brukerens egne arts-tall hos AO (kun Fugler denne runden) — antall
         arter totalt og i inneværende år, se src/ao_species_stats.py.
-
-        Svarer `{'fuglerTotalt': N, 'fuglerIAr': N}`, eller begge `None` hvis
-        AO ikke kunne spørres. Følger ekstern-API-konvensjonen: aldri 500 ut
-        til klienten, kun degradert svar.
         """
         try:
             data = self._read_json_body()
@@ -1176,26 +1217,47 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
                 return
 
-            result = hent_mine_artstall(login_token, auth_cookie)
+            result, cookie, token = self._med_ao_fornyelse(
+                login_token, auth_cookie, lambda ac: hent_mine_artstall(login_token, ac))
             if result is None:
-                self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
-                return
-            self._send_json(result, status=200)
+                result = {'fuglerTotalt': None, 'fuglerIAr': None}
+            elif result.get('needsLogin'):
+                result = {'fuglerTotalt': None, 'fuglerIAr': None, 'needsLogin': True}
+            self._send_json(self._legg_til_fornyelse(result, cookie, token), status=200)
         except Exception as e:
             logger.error(f'[ARTSTALL] Kunne ikke hente arts-tall: {e}')
             self._send_json({'fuglerTotalt': None, 'fuglerIAr': None}, status=200)
 
+    def _handle_ao_my_species_list_post(self):
+        """
+        Brukerens fuglearter hos AO, alle år eller ett år (`aar`), se
+        `hent_mine_arter` i src/ao_species_stats.py. Brukes av /mine-arter.html.
+        """
+        try:
+            data = self._read_json_body()
+            login_token = data.get('loginToken')
+            auth_cookie = data.get('authCookie')
+            aar = data.get('aar')
+            if aar is not None and not (isinstance(aar, int) and 2000 <= aar <= 2100):
+                self._send_json({'arter': None, 'error': 'Ugyldig år'}, status=400)
+                return
+            if not login_token or not auth_cookie:
+                self._send_json({'arter': [], 'needsLogin': True}, status=200)
+                return
+            result, cookie, token = self._med_ao_fornyelse(
+                login_token, auth_cookie, lambda ac: hent_mine_arter(login_token, ac, aar=aar))
+            if result is None:
+                result = {'arter': None}
+            elif result.get('needsLogin'):
+                result = {'arter': [], 'needsLogin': True}
+            self._send_json(self._legg_til_fornyelse(result, cookie, token), status=200)
+        except Exception as e:
+            logger.error(f'[ARTSLISTE] Kunne ikke hente arter: {e}')
+            self._send_json({'arter': None}, status=200)
+
     def _handle_ao_messages_post(self):
         """
         Hvor mange uleste meldinger og driftsvarsler brukeren har hos AO.
-
-        Rent opplysende — samme tall AOs eget sideskall allerede viser (det kjører
-        dette kallet på hver side, se `fetch_new_notifications`). Brukes til å
-        synliggjøre at Artsobservasjoner har noe å si, for brukere som sjelden er
-        innom AO lenger siden Enkel-AO dekker hele feltarbeidet.
-
-        Svarer `{'nyeMeldinger': N, 'nyeVarsler': N}`, eller begge `None` hvis AO
-        ikke kunne spørres. Følger ekstern-API-konvensjonen: aldri 500 ut til klienten.
         """
         try:
             data = self._read_json_body()
@@ -1206,14 +1268,69 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({'nyeMeldinger': None, 'nyeVarsler': None}, status=200)
                 return
 
-            result = fetch_new_notifications(login_token, auth_cookie)
+            result, cookie, token = self._med_ao_fornyelse(
+                login_token, auth_cookie, lambda ac: fetch_new_notifications(login_token, ac))
             if result is None:
-                self._send_json({'nyeMeldinger': None, 'nyeVarsler': None}, status=200)
-                return
-            self._send_json(result, status=200)
+                result = {'nyeMeldinger': None, 'nyeVarsler': None}
+            elif result.get('needsLogin'):
+                result = {'nyeMeldinger': None, 'nyeVarsler': None, 'needsLogin': True}
+            self._send_json(self._legg_til_fornyelse(result, cookie, token), status=200)
         except Exception as e:
             logger.error(f'[AO-MELDINGER] Kunne ikke hente meldingstall: {e}')
             self._send_json({'nyeMeldinger': None, 'nyeVarsler': None}, status=200)
+
+    def _handle_meldingsvakt_paa_post(self):
+        """Slå på push ved nye AO-meldinger for denne enheten (se src/ao_meldingsvakt.py)."""
+        if not ao_meldingsvakt.AKTIV:
+            self._send_json({'ok': False, 'error': 'Varsler om meldinger er ikke tilgjengelig ennå.'})
+            return
+        if not _rate_ok(_ao_login_hits, self._client_ip(), AO_LOGIN_MAX_PER_WINDOW, AO_LOGIN_WINDOW_SEC):
+            self._send_json({'ok': False, 'error': 'For mange forsøk. Vent litt og prøv igjen.'}, status=429)
+            return
+        try:
+            data = self._read_json_body()
+            brukernavn = data.get('username')
+            passord = data.get('password')
+            endepunkt = data.get('endpoint')
+            if not all(isinstance(v, str) for v in (brukernavn, passord, endepunkt)):
+                self._send_json({'ok': False, 'error': 'Mangler brukernavn, passord eller enhet.'}, status=400)
+                return
+            ao_meldingsvakt.slaa_paa(brukernavn, passord, endepunkt)
+            self._send_json({'ok': True})
+        except ValueError as e:
+            self._send_json({'ok': False, 'error': str(e)})
+        except Exception as e:
+            logger.warning(f'[MELDINGSVAKT] Påslag feilet: {type(e).__name__}')
+            self._send_json({'ok': False, 'error': 'Fikk ikke kontakt med Artsobservasjoner. Prøv igjen senere.'})
+
+    def _handle_meldingsvakt_av_post(self):
+        """Slå av for denne enheten. Uten flere enheter slettes vaktens innlogging."""
+        try:
+            if not _rate_ok(_push_hits, self._client_ip(), PUSH_MAX_PER_WINDOW, PUSH_WINDOW_SEC):
+                self._send_json({'ok': False}, status=429)
+                return
+            data = self._read_json_body()
+            ao_meldingsvakt.slaa_av(data.get('endpoint'))
+            self._send_json({'ok': True})
+        except Exception as e:
+            logger.warning(f'[MELDINGSVAKT] Avslag feilet: {e}')
+            self._send_json({'ok': False, 'error': 'Kunne ikke slå av'}, status=500)
+
+    def _handle_meldingsvakt_status_post(self):
+        """`{aktiv, pause}` for denne enheten."""
+        try:
+            if not _rate_ok(_push_hits, self._client_ip(), PUSH_MAX_PER_WINDOW, PUSH_WINDOW_SEC):
+                self._send_json({'aktiv': False, 'pause': False}, status=429)
+                return
+            data = self._read_json_body()
+            endepunkt = data.get('endpoint')
+            if not isinstance(endepunkt, str):
+                self._send_json({'aktiv': False, 'pause': False})
+                return
+            self._send_json(ao_meldingsvakt.status_for(endepunkt))
+        except Exception as e:
+            logger.warning(f'[MELDINGSVAKT] Status feilet: {e}')
+            self._send_json({'aktiv': False, 'pause': False})
 
     def _handle_ao_messages_preview_post(self):
         """
@@ -1987,40 +2104,12 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({'error': 'loginToken er påkrevd'}, status=400)
                 return
 
-            # Husk-meg-revival: KUN logintoken + logintoken_ssl, INGEN .ASPXAUTHNO
-            # (en gammel/død cookie kortslutter AO sin auto-login), mot /LogOn?ReturnUrl=...
-            # — IKKE bar forside «/» (revidert 2026-09-16, se
-            # src/api_handlers.py:_refresh_with_logintoken og docs/ao-token-autentisering.md).
-            cookies = {'logintoken': login_token, 'logintoken_ssl': '1', 'AcceptCookies': '1'}
-
-            probe_url = 'https://www.artsobservasjoner.no/LogOn?ReturnUrl=%2fUser%2fMyPages'
-            logger.debug(f'[AO-REFRESH] Husk-meg-revival mot: {probe_url}')
-
-            # VIKTIG: Sett cookies på CLIENT-nivå, ikke request-nivå!
-            # Per-request cookies sendes kun med første request og videresendes IKKE ved redirects.
-            # Client-level cookies sendes med ALLE requests i redirect-kjeden.
-            with httpx.Client(cookies=cookies) as client:
-                response = client.get(
-                    probe_url,
-                    headers={'User-Agent': 'Mozilla/5.0 (compatible; Fugleobservasjoner/1.0)'},
-                    timeout=15,
-                    follow_redirects=True
-                )
-                # Finn nye cookies fra jar (unngå dict() som krasjer ved duplikater)
-                cookie_names = [c.name for c in client.cookies.jar]
-                refreshed_auth = None
-                refreshed_login_token = None
-                for cookie in client.cookies.jar:
-                    if cookie.name == '.ASPXAUTHNO' and cookie.value:
-                        refreshed_auth = cookie.value
-                    elif cookie.name == 'logintoken' and cookie.value != login_token:
-                        refreshed_login_token = cookie.value
-
-            logger.debug(f'[AO-REFRESH] Response: status={response.status_code}, url={response.url}, cookies={cookie_names}')
-            if refreshed_auth:
-                logger.debug(f'[AO-REFRESH] Ny authCookie: {mask_token(refreshed_auth)}')
-            if refreshed_login_token:
-                logger.debug(f'[AO-REFRESH] Ny loginToken: {mask_token(refreshed_login_token)}')
+            # Går via _full_relogin, så knappen deler gjenbruks-cachen med resten av
+            # appen og ikke brenner et token som et parallelt kall nettopp roterte.
+            from src.api_handlers import _full_relogin
+            refreshed_auth, refreshed_login_token = _full_relogin(
+                user_id or None, login_token, client_ip=self._client_ip()
+            )
 
             result = {}
             if refreshed_auth:
@@ -2143,8 +2232,10 @@ class Handler(SimpleHTTPRequestHandler):
             elif parsed.path == '/api/fellestur':
                 self._handle_fellestur_get(parsed)
             elif parsed.path == '/api/push-public-key':
-                # null = push er ikke satt opp på denne serveren; siden sier fra
-                self._send_json({'publicKey': push_varsel.hent_offentlig_nokkel()})
+                self._send_json({
+                    'publicKey': push_varsel.hent_offentlig_nokkel(),
+                    'aoMeldinger': ao_meldingsvakt.AKTIV,
+                })
             else:
                 self._handle_static_files(parsed)
         except Exception as e:
@@ -2725,6 +2816,7 @@ def run(port=3000):
     adminsti.hent_admin_sti()
     _start_arbeidsliste_rydding()
     logger.info(f'Server kjører på port {port} (log_level={LOG_LEVEL}, forbindelseskø={httpd.request_queue_size})')
+    ao_meldingsvakt.start()
     httpd.serve_forever()
 
 

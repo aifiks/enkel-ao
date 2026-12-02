@@ -195,10 +195,9 @@ def fetch_new_notifications(login_token, auth_cookie):
     Returnerer {'nyeMeldinger': int, 'nyeVarsler': int} eller None ved feil/uinnlogget.
     """
     cookies = {
-        'logintoken': login_token,
         '.ASPXAUTHNO': auth_cookie,
         'AcceptCookies': '1',
-        'logintoken_ssl': '1',
+        'logintoken_ssl': '1',  # bare et flagg, ikke tokenet; uten den svarte AO 400
     }
     headers = {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) Gecko/20100101 Firefox/147.0',
@@ -210,8 +209,12 @@ def fetch_new_notifications(login_token, auth_cookie):
         with httpx.Client() as client:
             resp = client.get(
                 'https://www.artsobservasjoner.no/Notification/NewNotifications',
-                cookies=cookies, headers=headers, timeout=10,
+                cookies=cookies, headers=headers, timeout=10, follow_redirects=False,
             )
+        if resp.status_code == 401 or (
+                resp.status_code in (301, 302, 303)
+                and '/logon' in resp.headers.get('location', '').lower()):
+            return {'needsLogin': True}
         if resp.status_code != 200:
             return None
         data = resp.json()

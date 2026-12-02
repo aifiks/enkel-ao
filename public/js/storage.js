@@ -565,6 +565,31 @@ export function saveAllowUnknownCount(value) {
 }
 
 /**
+ * Lagre om klokkeslettet ved feltregistrering skal rundes til nærmeste
+ * 5 minutter. Av som standard.
+ * @param {boolean} value
+ */
+export function saveRoundTime5(value) {
+  try {
+    window.localStorage.setItem('round_time_5min_v1', value ? '1' : '0');
+  } catch (e) {
+    console.warn('Kunne ikke lagre avrundingsvalg', e);
+  }
+}
+
+/**
+ * Last om klokkeslettet ved feltregistrering skal rundes til nærmeste 5 minutter.
+ * @returns {boolean}
+ */
+export function loadRoundTime5() {
+  try {
+    return window.localStorage.getItem('round_time_5min_v1') === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
  * Last om antall-feltet kan stå tomt ved registrering.
  * @returns {boolean}
  */

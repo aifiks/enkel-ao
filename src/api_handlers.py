@@ -5,7 +5,6 @@ Håndterer eksterne API-kall til Artsobservasjoner og Nominatim.
 """
 
 import hashlib
-import hmac
 import json
 import logging
 import math
@@ -27,8 +26,6 @@ from src.utils import mask_token
 
 # Import for å hente CSRF tokens
 from src.ao_import_httpx import AO2_DRIFTSFEIL, fetch_csrf_tokens
-
-
 from src.species_groups import (
     hent_stoettede_artsgrupper,
     krever_privat_lokalitet,
@@ -103,13 +100,13 @@ def fetch_ao_autocomplete(term: str, login_token: str = None, auth_cookie: str =
             return {'results': local_results, 'refreshed_auth_cookie': None, 'refreshed_login_token': None}
         return {'results': [], 'refreshed_auth_cookie': None, 'refreshed_login_token': None, 'not_logged_in': True}
 
-    # Sørg for gyldig auth (sliding expiration → logintoken → credentials)
+    # Sørg for gyldig auth (sliding expiration → logintoken)
     if user_id and login_token:
         auth_cookie, refreshed_auth_cookie, refreshed_login_token = _ensure_auth(auth_cookie, user_id, login_token, username=username, client_ip=client_ip)
 
     base_url = os.getenv('AO_URL', 'https://www.artsobservasjoner.no')
     params = {
-        'speciesGroupId': gruppe_id,
+        'speciesGroupId': '8',  # Fugler
         'term': term,
         'searchSitesAlsoByExternalId': 'False'
     }
@@ -169,124 +166,37 @@ _AO_COOKIE_REFRESH_INTERVAL = 300  # 5 minutter (balanse mellom overhead og toke
 # Lock for trådsikker tilgang til alle cacher (ThreadingHTTPServer)
 _cache_lock = threading.Lock()
 
-# Filbasert credentials-lagring (overlever server-restart)
+# Tidligere passordlager. Serveren lagrer IKKE lenger AO-passord (fjernet 01.12.2026,
+# korreksjon 9 i docs/ao-token-autentisering.md): fornyelse skjer kun med
+# brukerens logintoken. Stien beholdes bare for å slette den gamle fila.
 _CREDENTIALS_PATH = os.environ.get('CREDENTIALS_PATH', '/data/credentials.json')
-
-
-# Hvor mange logintokener én bruker kan ha passordfallback på samtidig.
-#
-# IKKE «én per enhet», selv om det var tanken: `handleDirectSend` i
-# public/js/export-operations.js logger inn på nytt ved HVER sending til AO, og
-# AO gir et nytt logintoken hver gang. Ti sendinger fra mobilen presset derfor
-# PC-ens token ut av lista, og PC-en mistet fallbacken sin uten noe synlig
-# varsel. Taket er hevet til 25 for å gi den slitasjen mye mer slingringsrom
-# (25 avtrykk er ~1,6 kB per bruker).
-#
-# Bites det likevel: riktig fiks er å kaste ut det SIST BRUKTE tokenet, ikke det
-# eldst lagrede — da beholder en enhet som faktisk er i bruk plassen sin. Det
-# krever en skriving ved hvert oppslag, og er ikke gjort nå.
-_MAX_TOKENS_PER_USER = 25
 
 
 def _token_hash(login_token: str) -> str:
     return hashlib.sha256(login_token.encode('utf-8')).hexdigest()
 
 
-def _load_credentials(username: str, login_token: str = None) -> tuple:
-    """Last credentials fra disk. Returnerer (username, password) eller None.
+def _slett_gammel_passordfil():
+    """Slett passordfila fra før passordlagringen ble fjernet. Idempotent.
 
-    Passordet utleveres KUN til en klient som viser fram et logintoken den selv
-    fikk fra en innlogging med dette passordet (lagret som SHA-256 i
-    `tokens`). Uten den bindingen kunne hvem som helst som kjente et
-    brukernavn, få serveren til å logge inn med det lagrede passordet og sende
-    den ferske sesjonscookien tilbake — en AO-sesjon for en annen bruker.
-    Den som allerede har brukerens logintoken, får ikke noe nytt av dette:
-    tokenet gir sesjon gjennom husk-meg-revival uansett.
-
-    Nøkkelen er brukernavn (case-insensitive), IKKE AOs "user_id" fra
-    logintoken-prefikset — det tallet er IKKE stabilt per konto, se
-    docs/ao-token-autentisering.md.
-    """
-    if not username or not login_token:
-        return None
-    try:
-        with open(_CREDENTIALS_PATH, 'r') as f:
-            data = json.load(f)
-        entry = data.get(username.lower())
-        if not entry:
-            return None
-        oppgitt = _token_hash(login_token)
-        if any(hmac.compare_digest(oppgitt, t) for t in entry.get('tokens') or []):
-            return (entry['username'], entry['password'])
-    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError):
-        pass
-    return None
-
-
-def _save_credentials(username: str, password: str, login_token: str):
-    """Lagre credentials til disk (trådsikkert), nøkkel = brukernavn (lowercased).
-
-    `login_token` er tokenet klienten får tilbake fra denne innloggingen. Bare
-    en klient som har det, kan senere bruke passordfallbacket (se
-    `_load_credentials`).
+    Kjøres ved import, så passordene forsvinner fra disken ved første oppstart
+    etter deploy, uten et manuelt steg. Logger antall brukere, aldri innhold.
     """
     try:
-        os.makedirs(os.path.dirname(_CREDENTIALS_PATH), exist_ok=True)
-        with _cache_lock:
-            try:
-                with open(_CREDENTIALS_PATH, 'r') as f:
-                    data = json.load(f)
-            except (FileNotFoundError, json.JSONDecodeError):
-                data = {}
-            tidligere = data.get(username.lower()) or {}
-            tokens = [t for t in (tidligere.get('tokens') or []) if isinstance(t, str)]
-            ny = _token_hash(login_token)
-            if tokens and tokens[-1] == ny and tidligere.get('password') == password:
-                return  # samme token og passord som sist — ingenting å skrive
-            tokens = [t for t in tokens if t != ny] + [ny]
-            data[username.lower()] = {
-                'username': username,
-                'password': password,
-                'tokens': tokens[-_MAX_TOKENS_PER_USER:],
-            }
-            with open(_CREDENTIALS_PATH, 'w') as f:
-                json.dump(data, f)
+        if not os.path.exists(_CREDENTIALS_PATH):
+            return
+        try:
+            with open(_CREDENTIALS_PATH, 'r') as f:
+                antall = len(json.load(f))
+        except (json.JSONDecodeError, TypeError, OSError):
+            antall = '?'
+        os.remove(_CREDENTIALS_PATH)
+        logger.info(f'[CREDENTIALS] Slettet gammel passordfil ({antall} brukere) — passord lagres ikke lenger')
     except Exception as e:
-        logger.warning(f'[CREDENTIALS] Kunne ikke lagre credentials: {e}')
+        logger.warning(f'[CREDENTIALS] Kunne ikke slette gammel passordfil: {e}')
 
 
-def _migrate_credentials_file():
-    """Fjern rader uten tokenbinding fra credentials.json.
-
-    Rader lagret før bindingen ble innført (inkludert det enda eldre
-    user_id-formatet) kan aldri brukes igjen av `_load_credentials`, så
-    passordene i dem er bare en risiko på disk. Brukeren får en ny rad med
-    binding ved neste innlogging. Kjøres ved import, idempotent.
-    """
-    try:
-        with _cache_lock:
-            try:
-                with open(_CREDENTIALS_PATH, 'r') as f:
-                    data = json.load(f)
-            except (FileNotFoundError, json.JSONDecodeError):
-                return
-            beholdt = {
-                k: v for k, v in data.items()
-                if isinstance(v, dict) and v.get('tokens') and not k.isdigit()
-            }
-            if len(beholdt) == len(data):
-                return
-            with open(_CREDENTIALS_PATH, 'w') as f:
-                json.dump(beholdt, f)
-            logger.info(
-                f'[CREDENTIALS] Fjernet {len(data) - len(beholdt)} rader uten tokenbinding, '
-                f'{len(beholdt)} beholdt'
-            )
-    except Exception as e:
-        logger.warning(f'[CREDENTIALS] Migrering feilet: {e}')
-
-
-_migrate_credentials_file()
+_slett_gammel_passordfil()
 
 def _sliding_expiration(auth_cookie: str, user_id: str, login_token: str = None) -> str:
     """Forleng AO-session via sliding expiration (rate-limited).
@@ -358,13 +268,9 @@ def login_to_ao(username: str, password: str, bind_token: bool = True, *, diskre
     """
     Logger inn på Artsobservasjoner med brukernavn/passord.
 
-    `bind_token=False` brukes når SERVEREN logger inn på brukerens vegne
-    (`_full_relogin`). Det nye tokenet BINDES ikke i credentials.json (ville bare
-    presset brukerens egne, gyldige avtrykk nærmere tokenslitasje-taket uten at
-    noen kan bruke det nye) — men `_full_relogin` sender det likevel videre til
-    klienten (se returverdien der), slik at klienten kan oppdatere sin lagrede
-    kopi og ha en gyldig billett til neste stille revival i stedet for å gå
-    tomhendt. Binding og klient-utlevering er to uavhengige spørsmål.
+    `bind_token` har ingen virkning lenger: serveren lagrer ikke passord
+    (korreksjon 9). Parameteren beholdes så eksisterende kallere, blant dem
+    meldingsvakten på push-branchen, ikke må endres samtidig.
 
     `diskret=True` utelater brukernavn og sesjonsdata fra overføringsloggen.
 
@@ -469,13 +375,6 @@ def login_to_ao(username: str, password: str, bind_token: bool = True, *, diskre
         if not login_token:
             raise ValueError('Innlogging feilet - ingen logintoken mottatt (husk å krysse av "Husk meg")')
 
-        # Lagre credentials for auto-relogin (persistert til disk, nøkkel = brukernavn —
-        # IKKE user_id, som er ustabilt per AO-konto, se _load_credentials-docstring)
-        if bind_token:
-            _save_credentials(username, password, login_token)
-            if not diskret:
-                logger.debug(f'[AO-LOGIN] Lagret credentials for auto-relogin (bruker={username})')
-
         if not diskret:
             logger.info(f'[AO-LOGIN] Innlogging vellykket! user_id={user_id}, auth_cookie={mask_token(auth_cookie)}')
 
@@ -539,6 +438,7 @@ def _refresh_with_logintoken(login_token: str, user_id: str) -> tuple:
 
             # Revival mislyktes hvis vi fortsatt står på login-siden (ingen redirect skjedde)
             if '/LogOn' in str(response.url):
+                _auth_status.avvist = True
                 logger.warning(
                     f'[LOGINTOKEN-REFRESH] AO nektet revival for user_id={user_id} '
                     f'— ble værende på {response.url} (status={response.status_code})'
@@ -566,26 +466,122 @@ def _refresh_with_logintoken(login_token: str, user_id: str) -> tuple:
         return None, None
 
 
+# Husker en fornyelse kort, nøklet på hashen av logintokenet som KOM INN + klient-IP.
+# (Brukernavnet var med i nøkkelen så lenge serveren hadde passordfallback; uten det
+# ville /api/ao-refresh, som ikke sender brukernavn, ikke delt cachen.)
+#
+# AO godtar et logintoken til nøyaktig én stille revival og roterer det. Kommer
+# samme gamle token inn på nytt rett etterpå, avviser AO det. Feltmålt 30.11.2026:
+# samme telefon sendte to forespørsler med samme token ett sekund fra hverandre
+# (to sideinnlastinger — den første ble forlatt mens svaret med det nye tokenet
+# var på vei). Den første fornyelsen lyktes, den andre ble avvist og måtte reddes
+# av lagret passord. Uten passordfallbacket ville brukeren blitt logget ut.
+# Verifisert mot ekte AO 01.12.2026: brukt token avvises, gjenbruk virker, og
+# kjeden av roterte tokens brytes ikke.
+#
+# Med denne cachen får andre forespørsel det SAMME nye tokenet og samme cookie,
+# uten et nytt kall til AO. Avveininger:
+# - Et token AO allerede har rotert bort, gir en gyldig sesjon i inntil
+#   _FORNYELSE_TTL_SEK til. Derfor kort TTL (feltvinduet var ett sekund), og
+#   nøkkelen inkluderer IP-en: samme token fra en annen IP får ingen gjenbruk og
+#   oppfører seg som før. Gjelder trafikk via Cloudflare (CF-Connecting-IP); direkte
+#   trafikk fra tailnet/LAN ser lik ut (Docker-gatewayen), og regnes som betrodd.
+# - Gjenbruk logges med egen tagg, [AUTH-RELOGIN-GJENBRUK], og ikke som
+#   [AUTH-RELOGIN-RESULT], slik at RESULT/REQUIRED-tellingen i målingene ikke forskyves.
+# - Et mislykket utfall huskes i _FORNYELSE_FEIL_TTL_SEK, slik at forespørsler
+#   som ventet i køen ikke prøver AO hver for seg. Bare et EKSPLISITT nei fra AO
+#   huskes; et tidsavbrudd eller en nettverksfeil gjør ikke det.
+# - Bare hashen lagres, aldri tokenet, og bare i minnet.
+_FORNYELSE_TTL_SEK = 60
+_FORNYELSE_FEIL_TTL_SEK = 15
+_fornyelser: dict = {}  # nøkkel -> (utløper_ts, auth_cookie, nytt_logintoken)
+_fornyelse_lock = threading.Lock()
+# Én lås per nøkkel som er i bruk akkurat nå, så SAMTIDIGE forespørsler med samme
+# token venter på hverandre. Ryddes når siste venter er ferdig; ulike tokens
+# blokkerer aldri hverandre.
+_fornyelse_aktive: dict = {}  # nøkkel -> [Lock, antall_brukere]
+# Per tråd (= per forespørsel i ThreadingHTTPServer): `avvist` settes når AO
+# eksplisitt nektet revival (ble på /LogOn), til forskjell fra tidsavbrudd og
+# nettverksfeil. Bare et eksplisitt nei huskes i feil-TTL-en. `fornyelse_feilet`
+# settes av _ensure_auth, så kallere som get_ao_rarity kan svare needsLogin.
+_auth_status = threading.local()
+
+
+def _naa() -> float:
+    return time.time()
+
+
+def _hent_husket_fornyelse(nokkel: str):
+    with _fornyelse_lock:
+        treff = _fornyelser.get(nokkel)
+        if treff and treff[0] > _naa():
+            return treff[1], treff[2]
+        _fornyelser.pop(nokkel, None)
+        return None
+
+
+def _husk_fornyelse(nokkel: str, auth_cookie, nytt_token):
+    naa = _naa()
+    ttl = _FORNYELSE_TTL_SEK if auth_cookie else _FORNYELSE_FEIL_TTL_SEK
+    with _fornyelse_lock:
+        for k in [k for k, v in _fornyelser.items() if v[0] <= naa]:
+            del _fornyelser[k]
+        _fornyelser[nokkel] = (naa + ttl, auth_cookie, nytt_token)
+
+
 def _full_relogin(user_id: str, login_token: str = None, username: str = None, client_ip: str = None) -> tuple:
-    """Fornyer session. Prøver logintoken først, deretter credentials fra disk.
+    """Fornyer session, men gjenbruker en fornyelse som nettopp er gjort for samme token.
 
-    `username` (brukerens AO-innloggingsnavn, sendt av klienten som `X-AO-Username`)
-    er nøkkelen credentials slås opp på — IKKE `user_id`. `user_id` (AOs
-    logintoken-prefiks) er kun til logging/statistikk her, siden det viste seg
-    IKKE å være stabilt per konto (se _load_credentials-docstring).
+    Se `_fornyelser` over for hvorfor. Uten logintoken er det ingenting å nøkle på,
+    og fornyelsen gjøres som før.
+    """
+    _auth_status.avvist = False
+    if not login_token:
+        return _full_relogin_uten_cache(user_id, login_token, username, client_ip)
 
-    `client_ip` logges på relogin-linjene. Det tydeligste tegnet på et forsøk på
-    å misbruke passord-fallbacket er ÉN IP som relogger inn mange forskjellige
-    brukernavn — uten IP-en i loggen er det mønsteret usynlig (se
-    docs/ao-token-autentisering.md korreksjon 4).
+    nokkel = _token_hash(f'{login_token}|{client_ip or ""}')
+    with _fornyelse_lock:
+        aktiv = _fornyelse_aktive.setdefault(nokkel, [threading.Lock(), 0])
+        aktiv[1] += 1
+    try:
+        with aktiv[0]:
+            husket = _hent_husket_fornyelse(nokkel)
+            if husket:
+                # Feil huskes bare ved eksplisitt nei fra AO, så et husket feil-treff er avvist
+                _auth_status.avvist = not husket[0]
+                if husket[0]:
+                    logger.info(
+                        f'[AUTH-RELOGIN-GJENBRUK] Gjenbrukte fornyelse for samme logintoken (user_id={user_id}, '
+                        f'ip={client_ip}, logintoken={mask_token(login_token)}, nytt logintoken: {mask_token(husket[1])})'
+                    )
+                else:
+                    logger.warning(
+                        f'[AUTH-RELOGIN-GJENBRUK] Gjenbrukte avvist fornyelse for samme logintoken, prøvde ikke AO '
+                        f'igjen (user_id={user_id}, ip={client_ip}, logintoken={mask_token(login_token)})'
+                    )
+                return husket
+            _auth_status.avvist = False
+            resultat = _full_relogin_uten_cache(user_id, login_token, username, client_ip)
+            if resultat[0] or getattr(_auth_status, 'avvist', False):
+                _husk_fornyelse(nokkel, *resultat)
+            return resultat
+    finally:
+        with _fornyelse_lock:
+            aktiv[1] -= 1
+            if aktiv[1] == 0:
+                _fornyelse_aktive.pop(nokkel, None)
+
+
+def _full_relogin_uten_cache(user_id: str, login_token: str = None, username: str = None, client_ip: str = None) -> tuple:
+    """Fornyer session med brukerens logintoken. Ingen passordfallback (korreksjon 9).
+
+    `username` brukes ikke her lenger, men er med i signaturen (og i nøkkelen til
+    `_fornyelser`). `client_ip` logges på relogin-linjene (korreksjon 4).
 
     Returns:
-        Tuple (ny_auth_cookie_eller_None, nytt_logintoken_eller_None). Et nytt
-        logintoken kan følge med BÅDE fra steg 1 (rotert av AO ved en vellykket
-        stille revival) og fra steg 2 (en helt fersk innlogging gir alltid et
-        nytt logintoken) — se docs/ao-token-autentisering.md korreksjon 6.
-        Klienten oppdaterer sin lagrede kopi med dette, slik at neste utløp
-        igjen kan fornyes via token i stedet for passord.
+        Tuple (ny_auth_cookie_eller_None, nytt_logintoken_eller_None). Ved vellykket
+        stille revival roterer AO tokenet (korreksjon 6); klienten lagrer det nye,
+        slik at neste utløp igjen kan fornyes.
     """
     # Denne funksjonen kalles KUN når sliding expiration feilet (cookie utløpt).
     # mask_token er deterministisk, så "token inn" her kan sammenlignes mot et
@@ -596,7 +592,7 @@ def _full_relogin(user_id: str, login_token: str = None, username: str = None, c
         f'(ip={client_ip}, logintoken={mask_token(login_token)}), må logge inn på nytt'
     )
 
-    # Steg 1: Prøv logintoken-refresh (ingen credentials nødvendig)
+    rotated_login_token = None
     if login_token:
         new_cookie, rotated_login_token = _refresh_with_logintoken(login_token, user_id)
         if new_cookie:
@@ -606,37 +602,24 @@ def _full_relogin(user_id: str, login_token: str = None, username: str = None, c
         # Uten token er revival umulig — skiller «AO nektet» fra «token kom aldri fram»
         logger.warning(f'[LOGINTOKEN-REFRESH] Hoppet over for user_id={user_id} (ip={client_ip}) — klienten sendte ingen logintoken')
 
-    # Steg 2: Full relogin med lagrede credentials (fra disk, nøkkel = brukernavn,
-    # utlevert kun mot et logintoken fra en innlogging med samme passord)
-    if not username:
-        logger.warning(f'[AUTH-RELOGIN-RESULT] Intet brukernavn oppgitt for user_id={user_id} (ip={client_ip}) — kan ikke slå opp lagrede credentials')
-        return None, None
-
-    creds = _load_credentials(username, login_token)
-    if not creds:
-        logger.warning(f'[AUTH-RELOGIN-RESULT] Ingen lagrede credentials for bruker={username} bundet til dette logintokenet (user_id={user_id}, ip={client_ip}) — bruker må logge inn manuelt')
-        return None, None
-
-    saved_username, password = creds
-    try:
-        # bind_token=False: dette nye logintokenet skal IKKE bindes i credentials.json
-        # (det ville presset brukerens eget tokenslitasje-tak nærmere uten grunn, se
-        # test_serverens_egen_relogin_spiser_ikke_en_tokenplass). Klienten FÅR det likevel
-        # tilbake i responsen (se returverdien) — det er en annen ting enn å binde det.
-        result = login_to_ao(saved_username, password, bind_token=False)
-        ny_token = result.get('loginToken')
-        logger.info(
-            f'[AUTH-RELOGIN-RESULT] Credentials-relogin vellykket for bruker={saved_username} '
-            f'(user_id={user_id}, ip={client_ip}, nytt logintoken: {mask_token(ny_token)})'
-        )
-        return result['authCookie'], ny_token
-    except Exception as e:
-        logger.warning(f'[AUTH-RELOGIN-RESULT] Credentials-relogin feilet for bruker={username} (user_id={user_id}, ip={client_ip}): {e}')
-        return None, None
+    # Ingen passordfallback lenger (korreksjon 9): uten et token AO godtar, må
+    # brukeren logge inn selv. Teksten «bruker må logge inn manuelt» brukes i målingene.
+    logger.warning(
+        f'[AUTH-RELOGIN-RESULT] Fornyelse mislyktes for user_id={user_id} (ip={client_ip}, '
+        f'logintoken={mask_token(login_token)}) — bruker må logge inn manuelt'
+    )
+    # Et eventuelt nytt token fra AO sendes likevel videre, så klienten ikke beholder
+    # et token AO har rotert bort.
+    return None, rotated_login_token
 
 
-def handle_species_search(search_term, dont_include_sub='true', ao_base_url='https://www.artsobservasjoner.no', species_group='8'):
-    """Håndter søk etter arter via Artsobservasjoner.no."""
+def handle_species_search(search_term, dont_include_sub='true', ao_base_url='https://www.artsobservasjoner.no',
+                          species_group='8'):
+    """Håndter søk etter arter via Artsobservasjoner.no.
+
+    `species_group` er AOs artsgruppe-ID. Standard er fugler ('8'); pattedyrsiden
+    (/pattedyr.html) sender '11'. Hovedappen kaller alltid uten argumentet.
+    """
     if not search_term.strip():
         return []
 
@@ -776,10 +759,10 @@ def handle_ao_private_sites(auth_cookie: str, ao_base_url: str = 'https://www.ar
 
     BindUserSitesGrid er et Kendo-grid-endepunkt som krever X-Requested-With: XMLHttpRequest.
 
-    Med user_id + login_token sikres gyldig sesjon (sliding → logintoken-revival →
-    credentials) FØR kallet, slik at en utløpt .ASPXAUTHNO ikke gir tom liste.
+    Med user_id + login_token sikres gyldig sesjon (sliding → logintoken-revival)
+    FØR kallet, slik at en utløpt .ASPXAUTHNO ikke gir tom liste.
     """
-    # Sørg for gyldig auth (sliding expiration → logintoken → credentials)
+    # Sørg for gyldig auth (sliding expiration → logintoken)
     refreshed_auth_cookie = None
     refreshed_login_token = None
     if user_id and login_token:
@@ -865,8 +848,8 @@ def _ensure_auth(ao_auth, ao_user_id, login_token, username=None, client_ip=None
 
     Strategi (én HTTP-request i normaltilfelle):
     1. Sliding expiration — forleng eksisterende session (rate-limited)
-    2. Hvis cookie utløpt — full relogin (logintoken → credentials, sistnevnte
-       slått opp på `username`, se _load_credentials-docstring)
+    2. Hvis cookie utløpt — fornyelse med logintoken (ingen passordfallback,
+       se korreksjon 9)
 
     Returns:
         tuple: (ao_auth, refreshed_auth_cookie_or_None, refreshed_login_token_or_None).
@@ -874,6 +857,7 @@ def _ensure_auth(ao_auth, ao_user_id, login_token, username=None, client_ip=None
         full relogin (se `_full_relogin` og docs/ao-token-autentisering.md korreksjon 6)
         — aldri satt av sliding expiration, som ikke rører logintoken.
     """
+    _auth_status.fornyelse_feilet = False
     if not ao_user_id:
         return ao_auth, None, None
 
@@ -890,6 +874,10 @@ def _ensure_auth(ao_auth, ao_user_id, login_token, username=None, client_ip=None
         new_cookie, refreshed_login_token = _full_relogin(ao_user_id, login_token, username=username, client_ip=client_ip)
         if new_cookie:
             return new_cookie, new_cookie, refreshed_login_token
+        # Bare et eksplisitt nei fra AO betyr «logg inn på nytt». Et tidsavbrudd skal
+        # ikke sende klienten til full passordinnlogging.
+        _auth_status.fornyelse_feilet = getattr(_auth_status, 'avvist', False)
+        return ao_auth, refreshed, refreshed_login_token
 
     return ao_auth, refreshed, None
 
@@ -1475,6 +1463,10 @@ def get_ao_rarity(taxon_id, site_id, date_str: str, user_id: str = None, login_t
         return None, None, None
 
     auth_cookie, refreshed_auth_cookie, refreshed_login_token = _ensure_auth(auth_cookie, user_id, login_token, username=username, client_ip=client_ip)
+    if getattr(_auth_status, 'fornyelse_feilet', False):
+        # Klienten (rarity.js) logger da inn på nytt med lokalt lagret passord og
+        # prøver igjen. Uten signalet ble varselet stille borte (korreksjon 9).
+        return {'needsLogin': True}, refreshed_auth_cookie, refreshed_login_token
     if not auth_cookie:
         return None, refreshed_auth_cookie, refreshed_login_token
 

@@ -35,6 +35,22 @@ export const DEFAULT_NETWORK_MODE = 'hybrid';
 // den modusen sin fra minnet. Versjonert URL omgår Cloudflares edge-cache av /sw.js,
 // og versjonen oppdateres sammen med de andre treffene ved release.
 export const SERVICE_WORKER_URL = '/sw.js?v=v1.66.0';
+
+// Trykk på et push-varsel mens appen er åpen: service workeren ber vinduet bytte
+// side når WindowClient.navigate() ikke virker (appvinduet på iPhone). Bare egne sider.
+if (typeof navigator !== 'undefined' && navigator.serviceWorker
+    && typeof navigator.serviceWorker.addEventListener === 'function') {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || data.type !== 'aapne-url' || typeof data.url !== 'string') return;
+    try {
+      const maal = new URL(data.url, location.origin);
+      if (maal.origin === location.origin && maal.href !== location.href) location.href = maal.href;
+    } catch {
+      // ugyldig adresse — bli stående
+    }
+  });
+}
 export const NETWORK_MODE_CACHE_URL = 'https://enkel-ao.local/__network_mode__';
 export const MAP_TILE_CACHE_NAME = 'enkel-ao-kartverket-tiles-v1';
 export const OPPORTUNISTIC_AREA_ID = 'opportunistic';

@@ -671,6 +671,29 @@ export async function ensureAoTokens() {
   return ok;
 }
 
+export async function postAoMedFornyelse(url, ekstra = {}) {
+  const kall = async () => {
+    const t = JSON.parse(localStorage.getItem('ao_tokens') || '{}');
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginToken: t.loginToken, authCookie: t.authCookie, ...ekstra }),
+    });
+    const data = await resp.json();
+    oppdaterAoTokensFraRespons(data);
+    return data;
+  };
+  try {
+    let data = await kall();
+    if (data && data.needsLogin && await loggInnMedLagretLegitimasjon('token-avvist')) {
+      data = await kall();
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function createAoSite(name, lat, lon, accuracy) {
   const savedTokens = JSON.parse(localStorage.getItem('ao_tokens') || '{}');
   const loginToken = savedTokens.loginToken;

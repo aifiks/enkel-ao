@@ -14,8 +14,6 @@
  * @param {string} b64url
  * @returns {Uint8Array}
  */
-import { t } from './i18n.js?v=v1.66.0';
-
 /**
  * Varseltypene brukeren kan velge. Rekkefølgen er visningsrekkefølgen.
  * En ny type legges til her OG i KJENTE_EMNER i src/push_varsel.py.
@@ -23,10 +21,29 @@ import { t } from './i18n.js?v=v1.66.0';
 export const VARSELTYPER = [
   {
     id: 'nyheter',
-    get tittel() { return t('push.topic_news_title'); },
-    get tekst() { return t('push.topic_news_body'); },
+    tittel: '📰 Nyheter i appen',
+    tekst: 'Et varsel når det kommer noe nytt i Enkel-AO. Sjelden — bare ved større nyheter.',
+  },
+  {
+    // Beta: vises bare med beta-flagget, og bare når serveren kjører
+    // meldingsvakten (src/ao_meldingsvakt.py). Påslag krever passordet.
+    id: 'ao-meldinger',
+    tittel: '✉️ Meldinger fra Artsobservasjoner',
+    tekst: 'Få beskjed når noen skriver til deg på Artsobservasjoner, når valideringsstatus '
+      + 'endres, eller når noen kommenterer funnene dine.',
+    beta: true,
   },
 ];
+
+const BETA_NOKKEL = 'pushBeta_v1';
+
+/** Beta-varseltyper vises bare når flagget er satt (`/varsler.html?beta=1`, av med `?beta=0`). */
+export function betaPa() {
+  const param = new URLSearchParams(location.search).get('beta');
+  if (param === '1') localStorage.setItem(BETA_NOKKEL, '1');
+  if (param === '0') localStorage.removeItem(BETA_NOKKEL);
+  return localStorage.getItem(BETA_NOKKEL) === '1';
+}
 
 const EMNER_NOKKEL = 'pushEmner_v1';
 
@@ -76,10 +93,11 @@ export function pushStotte() {
   if (erIos() && !erInstallert()) {
     return {
       stottet: false,
-      grunn: t('push.ios_install_required'),
+      grunn: 'På iPhone må appen ligge på hjemskjermen før den kan sende varsler: '
+        + 'trykk Del → «Legg til på Hjem-skjerm», og åpne appen derfra.',
     };
   }
-  return { stottet: false, grunn: t('push.not_supported') };
+  return { stottet: false, grunn: 'Denne nettleseren støtter ikke varsler.' };
 }
 
 async function hentAbonnement() {
@@ -93,7 +111,7 @@ async function sendTilServer(sti, body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!resp.ok) throw new Error(t('push.server_error', { status: resp.status }));
+  if (!resp.ok) throw new Error(`Serveren svarte ${resp.status}`);
 }
 
 /**
@@ -127,12 +145,12 @@ async function slaPa(emner) {
   const tillatelse = await Notification.requestPermission();
   if (tillatelse !== 'granted') {
     throw new Error(tillatelse === 'denied'
-      ? t('push.blocked')
-      : t('push.dismissed'));
+      ? 'Varsler er blokkert for denne siden. Du kan tillate dem i nettleserens innstillinger.'
+      : 'Du svarte ikke på spørsmålet om varsler.');
   }
   const resp = await fetch('/api/push-public-key');
   const { publicKey } = resp.ok ? await resp.json() : {};
-  if (!publicKey) throw new Error(t('push.not_configured'));
+  if (!publicKey) throw new Error('Varsler er ikke satt opp på serveren ennå.');
 
   const reg = await navigator.serviceWorker.ready;
   let abonnement = await reg.pushManager.getSubscription();
@@ -162,11 +180,72 @@ export async function fornyHosServer() {
   try {
     if (Notification.permission !== 'granted') return;
     const abonnement = await hentAbonnement();
-    const emner = lesValgteEmner().length ? lesValgteEmner() : ['nyheter']; // som aktiveEmner()
-    if (abonnement) {
+    // Uten lokalt lagret valg vet ikke enheten hva serveren har. Et standardvalg
+    // her ville overskrevet serverens emner og slått av meldingsvarsler i det stille.
+    const emner = lesValgteEmner();
+    if (abonnement && emner.length) {
       await sendTilServer('/api/push-subscribe', { subscription: abonnement.toJSON(), emner });
     }
   } catch {
     // Stille: en mislykket fornyelse skal ikke synes på innstillingssiden.
+  }
+}
+
+/** Endepunktet til denne enhetens push-abonnement, eller null. */
+async function endepunkt() {
+  if (!pushStotte().stottet) return null;
+  const abonnement = await hentAbonnement();
+  return abonnement ? abonnement.endpoint : null;
+}
+
+/**
+ * Knytt denne enheten til meldingsvakten. Abonnementet må allerede ha emnet
+ * `ao-meldinger` (kall `settEmner` først). Kaster med en tekst til brukeren.
+ * @param {string} brukernavn
+ * @param {string} passord
+ */
+export async function slaPaAoMeldinger(brukernavn, passord) {
+  const endpoint = await endepunkt();
+  if (!endpoint) throw new Error('Varsler er ikke slått på for denne enheten.');
+  const resp = await fetch('/api/ao-meldingsvakt-paa', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint, username: brukernavn, password: passord }),
+  });
+  const svar = await resp.json().catch(() => ({}));
+  if (!svar.ok) throw new Error(svar.error || `Serveren svarte ${resp.status}`);
+}
+
+/** Fjern enheten fra meldingsvakten. Stille ved feil: rydding skjer uansett på serveren. */
+export async function slaAvAoMeldinger() {
+  try {
+    const endpoint = await endepunkt();
+    if (endpoint) await sendTilServer('/api/ao-meldingsvakt-av', { endpoint });
+  } catch { /* serveren rydder enheter uten emnet i neste runde */ }
+}
+
+/** `{aktiv, pause}` for denne enheten hos meldingsvakten. */
+export async function aoMeldingerStatus() {
+  try {
+    const endpoint = await endepunkt();
+    if (!endpoint) return { aktiv: false, pause: false };
+    const resp = await fetch('/api/ao-meldingsvakt-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint }),
+    });
+    return resp.ok ? await resp.json() : { aktiv: false, pause: false };
+  } catch {
+    return { aktiv: false, pause: false };
+  }
+}
+
+/** Kjører meldingsvakten på denne serveren? */
+export async function aoMeldingerTilgjengelig() {
+  try {
+    const resp = await fetch('/api/push-public-key');
+    return resp.ok ? Boolean((await resp.json()).aoMeldinger) : false;
+  } catch {
+    return false;
   }
 }

@@ -140,10 +140,10 @@
         const aar = new Date().getFullYear();
         let html = '';
         if (data.fuglerTotalt != null) {
-          html += `<div class="ao-species-stat"><span class="ao-species-stat-n">${data.fuglerTotalt}</span><span class="ao-species-stat-label">${_esc(t('ao_page.species_total'))}</span></div>`;
+          html += `<a class="ao-species-stat" style="text-decoration:none;color:inherit;" href="/mine-arter.html?periode=totalt"><span class="ao-species-stat-n">${data.fuglerTotalt}</span><span class="ao-species-stat-label">${_esc(t('ao_page.species_total'))}</span></a>`;
         }
         if (data.fuglerIAr != null) {
-          html += `<div class="ao-species-stat"><span class="ao-species-stat-n">${data.fuglerIAr}</span><span class="ao-species-stat-label">${_esc(t('ao_page.species_year', { year: aar }))}</span></div>`;
+          html += `<a class="ao-species-stat" style="text-decoration:none;color:inherit;" href="/mine-arter.html?periode=aar"><span class="ao-species-stat-n">${data.fuglerIAr}</span><span class="ao-species-stat-label">${_esc(t('ao_page.species_year', { year: aar }))}</span></a>`;
         }
         body.innerHTML = html || `<p style="margin:0;color:var(--muted,#aaa);">${t('ao_page.species_unknown')}</p>`;
       }
