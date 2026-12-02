@@ -99,10 +99,12 @@ const appState = {
   etterregVisitKey: null,
   debounceTimer: null,
   locExpanded: true,
+  _callbacks: null,
 };
 
 let dom = {};
 let autocompleteCleanup = null;
+let oppdaterOverforingsknapper = null;
 
 function queryDom() {
   return {
@@ -111,7 +113,7 @@ function queryDom() {
     emptyMsgEl: document.getElementById('empty-msg'),
     statusDot: document.getElementById('status-dot'),
     statusText: document.getElementById('status-text'),
-    resultCountEl: document.getElementById('result-count'),
+    resultCount: document.getElementById('result-count'),
     countInput: document.getElementById('count'),
     countEstimatedRow: document.getElementById('count-estimated-row'),
     countEstimatedCheckbox: document.getElementById('count-estimated'),
@@ -122,6 +124,7 @@ function queryDom() {
     activityPillsEl: document.getElementById('activity-pills'),
     ageSelect: document.getElementById('age'),
     genderSelect: document.getElementById('gender'),
+    genderPairHint: document.getElementById('gender-pair-hint'),
     ageWrap: document.getElementById('age-wrap'),
     genderWrap: document.getElementById('gender-wrap'),
     ageGenderRow: document.getElementById('age-gender-row'),
@@ -140,6 +143,8 @@ function queryDom() {
     aoSitesDropdown: document.getElementById('ao-sites-dropdown'),
     obsListEl: document.getElementById('obs-list'),
     obsListCountEl: document.getElementById('obs-list-count'),
+    exportBtn: document.getElementById('export-btn'),
+    copyBtn: document.getElementById('copy-btn'),
     copyOpenBtn: document.getElementById('copy-open-btn'),
     shareBtn: document.getElementById('share-btn'),
     clearBtn: document.getElementById('clear-btn'),
@@ -148,10 +153,11 @@ function queryDom() {
     aoDirectStatus: document.getElementById('ao-direct-status'),
     aoDirectAutoClear: document.getElementById('ao-direct-auto-clear'),
     aoLoginCta: document.getElementById('ao-login-cta'),
-    aoQueueHint: document.getElementById('ao-queue-hint'),
+    aoKoHint: document.getElementById('ao-queue-hint'),
     sendEmptyHint: document.getElementById('send-empty-hint'),
     sectionLokasjon: document.querySelector('.section-lokasjon'),
     sectionObservasjon: document.querySelector('.section-observasjon'),
+    sectionAktivitet: document.querySelector('.section-aktivitet'),
     sectionListe: document.querySelector('.section-liste'),
     sectionHandlinger: document.querySelector('.section-handlinger'),
     locPinned: document.getElementById('loc-pinned'),
@@ -325,45 +331,51 @@ function hentGpsOgOppdaterPrivate() {
 // ============================================================
 // Observasjonsliste (delt med index.html) og callbacks
 // ============================================================
+function saveState() {
+  saveObservations(appState.observations);
+}
+
+function getListButtons() {
+  return {
+    exportBtn: dom.exportBtn,
+    copyBtn: dom.copyBtn,
+    copyOpenBtn: dom.copyOpenBtn,
+    shareBtn: dom.shareBtn,
+    clearBtn: dom.clearBtn,
+    aoDirectBtn: dom.aoDirectBtn,
+  };
+}
+
 function doRenderObservations() {
-  renderObservations(appState.observations, dom, {
-    onDelete: (idx) => {
-      appState.observations.splice(idx, 1);
-      saveObservations(appState.observations);
-      doRenderObservations();
-      updateSectionStates(appState, dom);
-    },
-    onEditSaved: () => {
-      doRenderObservations();
-      updateSectionStates(appState, dom);
-    },
-    onGroupEdit: (visitKey) => {
-      showGroupEditModal(visitKey, appState.observations, {
-        onSaved: () => {
-          doRenderObservations();
-          updateSectionStates(appState, dom);
-        },
-        onPickFromMap: (vk) => {
-          try {
-            sessionStorage.setItem('pendingGroupEditVisitKey', vk);
-          } catch (_) {}
-          apneKartForAktivGruppe();
-        },
-      });
-    },
-  });
+  const buttons = getListButtons();
+  renderObservations(appState.observations, dom.obsListEl, buttons, saveState);
+  const tom = appState.observations.length === 0;
+  if (tom) {
+    Object.values(buttons).forEach((btn) => {
+      if (btn) btn.disabled = true;
+    });
+  }
+  if (dom.obsListCountEl) {
+    const n = appState.observations.length;
+    dom.obsListCountEl.textContent = n ? ` (${n})` : '';
+  }
+  if (dom.sendEmptyHint) {
+    dom.sendEmptyHint.style.display = tom ? 'block' : 'none';
+  }
+  oppdaterOverforingsknapper?.();
 }
 
 function getCallbacks() {
   return {
     getSpeciesGroup: () => appState.selectedSpeciesGroup,
-    updateStatus: (type, text) => setStatus(dom, type, text),
+    updateStatus: (mode, text, html) => setStatus(dom.statusDot, dom.statusText, mode, text, html),
+    updateLocationStatus: (mode, text) => setLocationStatus(dom.locDot, dom.locText, mode, text),
     renderResults: () => renderResults(appState, dom),
-    renderObservations: () => doRenderObservations(),
-    saveObservations: () => saveObservations(appState.observations),
+    doRenderObservations,
+    saveState,
+    lesLagretListe: lesArbeidslisteForOverforing,
     updateSectionStates: () => updateSectionStates(appState, dom),
     checkRarity: () => checkRarity(appState, dom),
-    onChooseItem: (item) => chooseItem(item, appState, dom, getCallbacks()),
   };
 }
 
@@ -574,7 +586,7 @@ function setupEventListeners() {
         renderResults(appState, dom);
       } else if (e.key === 'Enter' && appState.activeIndex >= 0) {
         e.preventDefault();
-        chooseItem(appState.currentResults[appState.activeIndex], appState, dom, callbacks);
+        chooseItem(appState.activeIndex, appState, dom, callbacks);
       } else if (e.key === 'Escape') {
         appState.currentResults = [];
         appState.activeIndex = -1;
@@ -619,16 +631,12 @@ function setupEventListeners() {
 
   if (dom.aoDirectBtn) {
     dom.aoDirectBtn.addEventListener('click', () => {
-      handleDirectSend(appState.observations, dom, () => {
-        appState.observations = loadObservations();
-        doRenderObservations();
-        updateSectionStates(appState, dom);
-      });
+      handleDirectSend(appState.observations, dom, callbacks);
     });
   }
 
   if (dom.copyOpenBtn) {
-    dom.copyOpenBtn.addEventListener('click', () => handleCopyAndOpen(appState.observations));
+    dom.copyOpenBtn.addEventListener('click', () => handleCopyAndOpen(appState.observations, dom));
   }
 
   if (dom.shareBtn) {
@@ -637,12 +645,7 @@ function setupEventListeners() {
 
   if (dom.clearBtn) {
     dom.clearBtn.addEventListener('click', () => {
-      handleClear(appState.observations, () => {
-        appState.observations = [];
-        saveObservations([]);
-        doRenderObservations();
-        updateSectionStates(appState, dom);
-      });
+      handleClear(appState.observations, dom, callbacks);
     });
   }
 
@@ -689,7 +692,7 @@ function setupEventListeners() {
     if (e.key === 'ao_tokens' || e.key === 'ao_username') {
       oppdaterAoStatus();
     } else if (e.key === 'fugleobservasjoner_v1') {
-      appState.observations = loadObservations();
+      appState.observations.splice(0, appState.observations.length, ...loadObservations());
       doRenderObservations();
       updateSectionStates(appState, dom);
     }
@@ -701,6 +704,7 @@ function setupEventListeners() {
 // ============================================================
 async function init() {
   dom = queryDom();
+  appState._callbacks = getCallbacks();
 
   const index = await loadSpeciesGroupsIndex();
   const enabledNonBird = (index.groups || []).filter((g) => g && g.enabled && String(g.id) !== '8');
@@ -767,7 +771,7 @@ async function init() {
   }
 
   // Last felles observasjonsliste (komplett på tvers av fugl, pattedyr og andre grupper)
-  appState.observations = loadObservations();
+  appState.observations.splice(0, appState.observations.length, ...loadObservations());
   appState.currentPosition = loadLastKnownPosition();
 
   // Håndter retur fra kartet (/map.html)
@@ -846,11 +850,12 @@ async function init() {
   updateCreateSiteBtnVisibility(dom.createSiteBtn, appState.currentPosition);
 
   // Arbeidsliste-overføring (delt mellom enheter)
-  initArbeidslisteOverforing({
-    hentLokalListe: () => lesArbeidslisteForOverforing(),
-    settLokalListe: (nyeObs) => {
-      appState.observations = nyeObs;
-      saveObservations(nyeObs);
+  oppdaterOverforingsknapper = initArbeidslisteOverforing({
+    synligeFunn: () => appState.observations,
+    listeEndret: () => {
+      avsluttEtterregistrering();
+      const loaded = loadObservations();
+      appState.observations.splice(0, appState.observations.length, ...loaded);
       doRenderObservations();
       updateSectionStates(appState, dom);
     },
@@ -860,7 +865,7 @@ async function init() {
 
   doRenderObservations();
   updateSectionStates(appState, dom);
-  oppdaterAoKoHint(dom.aoQueueHint);
+  oppdaterAoKoHint(dom);
 
   // Hent egne private lokaliteter og GPS i bakgrunnen
   oppdaterPrivatLokalitetsDropdown();
@@ -879,20 +884,32 @@ async function init() {
   }
 
   if (pendingGroupEdit) {
-    showGroupEditModal(pendingGroupEdit.visitKey, appState.observations, {
-      initialPlaceName: pendingGroupEdit.name,
-      initialPlaceId: pendingGroupEdit.id,
-      onSaved: () => {
-        doRenderObservations();
-        updateSectionStates(appState, dom);
-      },
-      onPickFromMap: (vk) => {
-        try {
-          sessionStorage.setItem('pendingGroupEditVisitKey', vk);
-        } catch (_) {}
-        apneKartForAktivGruppe();
-      },
-    });
+    const groupItems = appState.observations.filter((o) => getObservationVisitKey(o) === pendingGroupEdit.visitKey);
+    if (groupItems.length > 0) {
+      let earliestMs = Infinity;
+      let latestMs = -Infinity;
+      groupItems.forEach((o) => {
+        const s = o.timestamp ? new Date(o.timestamp).getTime() : NaN;
+        const e = o.tilKlokkeslett ? new Date(o.tilKlokkeslett).getTime() : s;
+        if (!isNaN(s) && s < earliestMs) earliestMs = s;
+        if (!isNaN(e) && e > latestMs) latestMs = e;
+      });
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const fmt = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      const defaultFra = earliestMs < Infinity ? fmt(new Date(earliestMs)) : '';
+      const defaultTil = latestMs > -Infinity ? fmt(new Date(latestMs)) : '';
+      showGroupEditModal(
+        groupItems,
+        defaultFra,
+        defaultTil,
+        groupItems[0].placeName || '',
+        appState.observations,
+        dom.obsListEl,
+        getListButtons(),
+        saveState,
+        { name: pendingGroupEdit.name, id: pendingGroupEdit.id },
+      );
+    }
   }
 
   logPageView();

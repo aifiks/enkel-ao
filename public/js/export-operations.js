@@ -4,7 +4,8 @@
 
 import { toCsv } from './observations.js?v=v1.60.30';
 import { flashButton, showToast } from './ui.js';
-import { appendSentBatch, loadAoDirectAutoClear } from './storage.js';
+import { appendSentBatch, loadAoDirectAutoClear, isNynorsk } from './storage.js';
+import { loadSpeciesGroupsIndex } from './api.js?v=v1.66.0';
 import { t } from './i18n.js?v=v1.66.0';
 import { isOfflineMode } from './offline-db.js';
 import { hentAktivFellestur } from './fellestur-client.js';
@@ -167,20 +168,182 @@ export async function oppdaterAoKoHint(dom) {
   })();
 }
 
-export function handleExport(observations, dom) {
-  const csv = toCsv(observations);
-  if (!csv) return;
+function _obsSpeciesGroupId(obs) {
+  return String((obs && (obs.speciesGroupId || (obs.species && obs.species.speciesGroupId))) || '8');
+}
 
+export function groupObservationsBySpeciesGroup(observations) {
+  const byGroup = new Map();
+  (observations || []).forEach((obs) => {
+    const gid = _obsSpeciesGroupId(obs);
+    if (!byGroup.has(gid)) byGroup.set(gid, []);
+    byGroup.get(gid).push(obs);
+  });
+  const result = [];
+  if (byGroup.has('8')) {
+    result.push({ groupId: '8', items: byGroup.get('8') });
+    byGroup.delete('8');
+  }
+  byGroup.forEach((items, groupId) => {
+    result.push({ groupId, items });
+  });
+  return result;
+}
+
+function _artsGruppeVisning(groupId, index) {
+  const groups = (index && Array.isArray(index.groups)) ? index.groups : [];
+  const meta = groups.find((g) => g && String(g.id) === String(groupId));
+  if (meta) {
+    const name = isNynorsk() ? (meta.nameNn || meta.nameNb) : (meta.nameNb || meta.nameNn);
+    return {
+      icon: meta.icon || '🌿',
+      name: name || t('export.group_picker.unknown', { id: groupId }),
+      slug: (meta.nameNb || `gruppe-${groupId}`).toLowerCase().replace(/[^a-z0-9æøå-]+/gi, '-'),
+    };
+  }
+  if (String(groupId) === '8') {
+    return { icon: '🦉', name: t('export.group_picker.birds'), slug: 'fugler' };
+  }
+  if (String(groupId) === '11') {
+    return { icon: '🦌', name: t('export.group_picker.mammals'), slug: 'pattedyr' };
+  }
+  return { icon: '🌿', name: t('export.group_picker.unknown', { id: groupId }), slug: `gruppe-${groupId}` };
+}
+
+function _downloadCsvFile(csv, filename) {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'fugleobservasjoner.csv';
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  flashButton(dom.exportBtn, t('export.flash_downloaded'));
+}
+
+async function _visArtsgruppeEksportDialog({ mode, groups, dom }) {
+  let index = null;
+  try {
+    index = await loadSpeciesGroupsIndex();
+  } catch (_) {}
+
+  const id = 'species-group-export-modal';
+  const eksisterende = document.getElementById(id);
+  if (eksisterende) eksisterende.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = id;
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  Object.assign(overlay.style, {
+    position: 'fixed', inset: '0', zIndex: '10050', background: 'rgba(0,0,0,0.55)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
+  });
+
+  const box = document.createElement('div');
+  Object.assign(box.style, {
+    background: 'var(--card-bg, #1e293b)', color: 'var(--text, #f8fafc)',
+    borderRadius: '14px', padding: '20px', maxWidth: '410px', width: '100%',
+    boxShadow: '0 8px 32px rgba(0,0,0,0.35)',
+    border: '1px solid var(--border, rgba(148,163,184,0.25))',
+  });
+
+  const heading = document.createElement('h3');
+  Object.assign(heading.style, { margin: '0 0 10px 0', fontSize: '1.05em' });
+  heading.textContent = t(`export.group_picker.title_${mode}`);
+
+  const text = document.createElement('p');
+  Object.assign(text.style, { margin: '0 0 14px 0', fontSize: '0.9em', lineHeight: '1.45', color: 'var(--muted, #94a3b8)' });
+  text.textContent = t(`export.group_picker.body_${mode}`);
+
+  box.append(heading, text);
+
+  groups.forEach(({ groupId, items }) => {
+    const info = _artsGruppeVisning(groupId, index);
+    const lowerName = info.name.toLowerCase();
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.speciesGroupId = String(groupId);
+    btn.textContent = t(`export.group_picker.btn_${mode}`, {
+      icon: info.icon,
+      name: lowerName,
+      count: items.length,
+    });
+    btn.style.cssText = 'padding:11px 14px;border-radius:8px;font-size:0.93em;cursor:pointer;width:100%;margin-top:8px;border:none;background:var(--accent,#3b82f6);color:#fff;font-weight:600;text-align:left;';
+
+    btn.addEventListener('click', async () => {
+      const csv = toCsv(items, { speciesGroupId: groupId });
+      if (!csv) return;
+      try {
+        if (mode === 'export') {
+          _downloadCsvFile(csv, `observasjoner-${info.slug}.csv`);
+          if (dom && dom.exportBtn) flashButton(dom.exportBtn, t('export.flash_downloaded'));
+        } else if (mode === 'copy') {
+          await copyToClipboard(csv);
+          if (dom && dom.copyBtn) flashButton(dom.copyBtn, t('export.flash_copied'));
+        } else {
+          await copyToClipboard(csv);
+          window.open('https://www.artsobservasjoner.no/ImportSighting', '_blank');
+          if (dom && dom.copyOpenBtn) flashButton(dom.copyOpenBtn, t('export.flash_opened'));
+          fetch('/api/log-export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: 'copy_open', speciesGroupId: groupId }),
+          }).catch(() => {});
+        }
+        btn.style.background = '#16a34a';
+        btn.textContent = t(`export.group_picker.btn_${mode}_done`, {
+          icon: info.icon,
+          name: lowerName,
+          count: items.length,
+        });
+      } catch (e) {
+        console.warn('Kunne ikke eksportere artsgruppe', groupId, e);
+        showToast(t('export.clipboard_failed'));
+      }
+    });
+    box.appendChild(btn);
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = t('common.close');
+  closeBtn.style.cssText = 'padding:10px 14px;border-radius:8px;font-size:0.92em;cursor:pointer;width:100%;margin-top:12px;border:1px solid var(--border,rgba(148,163,184,0.25));background:transparent;color:var(--muted,#94a3b8);';
+
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+  };
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  closeBtn.addEventListener('click', close);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+  document.addEventListener('keydown', onKeyDown);
+
+  box.appendChild(closeBtn);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+}
+
+export function handleExport(observations, dom) {
+  const groups = groupObservationsBySpeciesGroup(observations);
+  if (!groups.length) return;
+  if (groups.length > 1) {
+    _visArtsgruppeEksportDialog({ mode: 'export', groups, dom });
+    return;
+  }
+
+  const [{ groupId, items }] = groups;
+  const csv = toCsv(items, { speciesGroupId: groupId });
+  if (!csv) return;
+
+  const filename = groupId === '8' ? 'fugleobservasjoner.csv' : `observasjoner-gruppe-${groupId}.csv`;
+  _downloadCsvFile(csv, filename);
+  if (dom && dom.exportBtn) flashButton(dom.exportBtn, t('export.flash_downloaded'));
 }
 
 async function copyToClipboard(csv) {
@@ -203,26 +366,42 @@ async function copyToClipboard(csv) {
 }
 
 export async function handleCopy(observations, dom) {
-  const csv = toCsv(observations);
+  const groups = groupObservationsBySpeciesGroup(observations);
+  if (!groups.length) return;
+  if (groups.length > 1) {
+    await _visArtsgruppeEksportDialog({ mode: 'copy', groups, dom });
+    return;
+  }
+
+  const [{ groupId, items }] = groups;
+  const csv = toCsv(items, { speciesGroupId: groupId });
   if (!csv) return;
 
   try {
     await copyToClipboard(csv);
-    flashButton(dom.copyBtn, t('export.flash_copied'));
+    if (dom && dom.copyBtn) flashButton(dom.copyBtn, t('export.flash_copied'));
   } catch (e) {
     console.warn('Kunne ikke kopiere CSV til utklippstavlen', e);
   }
 }
 
 export async function handleCopyAndOpen(observations, dom) {
-  const csv = toCsv(observations);
+  const groups = groupObservationsBySpeciesGroup(observations);
+  if (!groups.length) return;
+  if (groups.length > 1) {
+    await _visArtsgruppeEksportDialog({ mode: 'copy_open', groups, dom });
+    return;
+  }
+
+  const [{ groupId, items }] = groups;
+  const csv = toCsv(items, { speciesGroupId: groupId });
   if (!csv) return;
 
   try {
     await copyToClipboard(csv);
     window.open('https://www.artsobservasjoner.no/ImportSighting', '_blank');
-    flashButton(dom.copyOpenBtn, t('export.flash_opened'));
-    fetch('/api/log-export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'copy_open' }) }).catch(() => {});
+    if (dom && dom.copyOpenBtn) flashButton(dom.copyOpenBtn, t('export.flash_opened'));
+    fetch('/api/log-export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'copy_open', speciesGroupId: groupId }) }).catch(() => {});
   } catch (e) {
     console.warn('Kunne ikke kopiere CSV til utklippstavlen', e);
   }
