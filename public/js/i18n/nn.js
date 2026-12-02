@@ -1108,6 +1108,7 @@ export default {
   'settings.update.offline_title': 'Du er offline!',
   'settings.update.offline_body': 'Du er offline! Kan ikkje henta nyaste versjon.',
   'settings.update.progress_title': 'Hentar nyaste versjon',
+  'settings.update.stalled_title': 'Tek uventa lang tid',
   'settings.update.checking_server': 'Sjekkar kontakt med tenaren …',
   'settings.update.retry_btn': '🔄 Prøv igjen',
   'settings.update.stalled': 'Mellomlageret er rydda, men vi fekk ikkje stadfesta at sida lasta på nytt – dette skjer typisk ved svakt nettsamband. Trykk «Prøv igjen», eller lukk og hald fram med å bruka appen som vanleg.',

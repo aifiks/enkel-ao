@@ -1387,6 +1387,11 @@ body.theme-light #search:disabled::placeholder {
         opacity: 0.6;
       }
 
+      .footer-credit #force-update-btn {
+        font-size: inherit !important;
+        line-height: inherit;
+      }
+
       .news-splash {
         position: fixed;
         inset: 0;

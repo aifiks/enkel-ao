@@ -1109,6 +1109,7 @@ export default {
   'settings.update.offline_title': 'Du er offline!',
   'settings.update.offline_body': 'Du er offline! Kan ikke hente nyeste versjon.',
   'settings.update.progress_title': 'Henter nyeste versjon',
+  'settings.update.stalled_title': 'Tar uventet lang tid',
   'settings.update.checking_server': 'Sjekker kontakt med serveren …',
   'settings.update.retry_btn': '🔄 Prøv igjen',
   'settings.update.stalled': 'Mellomlageret er ryddet, men vi fikk ikke bekreftet at siden lastet på nytt – dette skjer typisk ved svak nettforbindelse. Trykk «Prøv igjen», eller lukk og fortsett å bruke appen som normalt.',
