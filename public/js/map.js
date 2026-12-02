@@ -1200,7 +1200,7 @@ function renderSites(sitesToRender, { fitToBounds = false } = {}) {
 
       let markerColor, polygonColor;
       if (isMine) {
-        markerColor = 'yellow'; polygonColor = '#eab308';
+        markerColor = 'blue'; polygonColor = '#2563eb';
       } else if (isPrivate) {
         markerColor = 'grey'; polygonColor = '#9ca3af';
       } else if (site.isSuper) {
@@ -1356,16 +1356,19 @@ function berikEgneLokaliteterMedFormer(liste) {
   return liste.map((site) => {
     const sid = site && site.id != null ? String(site.id) : '';
     const form = sid ? privateShapeCache.get(sid) : null;
-    if (!form) return site;
+    const acc = (form && typeof form.radius === 'number' && form.radius > 0)
+      ? form.radius
+      : (typeof site.acc === 'number' && site.acc > 0 ? site.acc : null);
+    if (!form && acc == null) return site;
     const raw = { ...(site.raw || {}) };
-    if (Array.isArray(form.polygon) && form.polygon.length >= 3) {
+    if (form && Array.isArray(form.polygon) && form.polygon.length >= 3) {
       raw.isPolygon = true;
       raw.polygonCoordinates = form.polygon;
     }
-    if (typeof form.radius === 'number' && form.radius > 0) {
-      raw.accuracy = form.radius;
+    if (acc != null && !(raw.accuracy > 0)) {
+      raw.accuracy = acc;
     }
-    return { ...site, acc: form.radius ?? site.acc, raw };
+    return { ...site, acc: acc ?? site.acc, raw };
   });
 }
 
@@ -1398,7 +1401,10 @@ async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
       ids: mangler.join(','),
     });
     const resp = await fetch(`/api/private-site-shapes?${qs.toString()}`);
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      mangler.forEach((sid) => privateShapeFetchedIds.delete(sid));
+      return;
+    }
     const data = await resp.json();
     const shapes = (data && data.shapes) || {};
     let oppdatert = false;
@@ -1410,6 +1416,7 @@ async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
       renderSites(berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter()), { fitToBounds: false });
     }
   } catch (_) {
+    mangler.forEach((sid) => privateShapeFetchedIds.delete(sid));
     // Best-effort: ved feil vises fortsatt punkt og nøyaktighet fra cachen
   }
 }
@@ -1494,6 +1501,9 @@ function handleMapMoveEnd() {
   clearTimeout(moveendTimer);
   moveendTimer = setTimeout(async () => {
     const center = map.getCenter();
+    if (onlyOwnPrivateSites && !isOfflineMode()) {
+      hentFormerForSynligeEgneLokaliteter(berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter()), fetchSeq);
+    }
     const moved = haversine(lastFetchedCenter.lat, lastFetchedCenter.lon, center.lat, center.lng);
     if (moved != null && moved < MIN_REFETCH_DISTANCE_M) return;
 
@@ -1617,7 +1627,7 @@ function showPanelStatus(msg, isError) {
 
 function addNewSiteMarker(name, lat, lon, siteId) {
   if (siteId != null) manuallyPlacedSiteIds.add(String(siteId));
-  const marker = L.marker([lat, lon], { icon: L.icon({ iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-yellow.png', shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png', iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41] }) }).addTo(map);
+  const marker = L.marker([lat, lon], { icon: L.icon({ iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png', shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png', iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41] }) }).addTo(map);
   marker.bindTooltip(`★ ${escapeHtml(name)}`, { permanent: true, direction: 'top', className: 'site-label mine-label', offset: [0, -35] });
   if (!visNavn(visning)) marker.closeTooltip();
   marker.on('add', () => { if (!visNavn(visning)) marker.closeTooltip(); });

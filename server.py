@@ -2352,14 +2352,14 @@ class Handler(SimpleHTTPRequestHandler):
         params = parse_qs(parsed.query)
         raw_ids = params.get('ids', [''])[0]
         ider = [x.strip() for x in raw_ids.split(',') if x.strip()]
-        ao_base = os.environ.get('AO_URL', 'https://www.artsobservasjoner.no')
+        ao_mobile_base = os.environ.get('AO_MOBILE_URL', 'https://mobil.artsobservasjoner.no')
         former = hent_private_site_former(
             params.get('north', [None])[0],
             params.get('south', [None])[0],
             params.get('east', [None])[0],
             params.get('west', [None])[0],
             ider,
-            ao_base,
+            ao_mobile_base,
         )
         self._send_json({'shapes': {str(k): v for k, v in former.items()}})
 
