@@ -1349,6 +1349,71 @@ const lokalitetsstatus = document.getElementById('map-sites-status');
 
 map.on('moveend', handleMapMoveEnd);
 
+const privateShapeCache = new Map();
+const privateShapeFetchedIds = new Set();
+
+function berikEgneLokaliteterMedFormer(liste) {
+  return liste.map((site) => {
+    const sid = site && site.id != null ? String(site.id) : '';
+    const form = sid ? privateShapeCache.get(sid) : null;
+    if (!form) return site;
+    const raw = { ...(site.raw || {}) };
+    if (Array.isArray(form.polygon) && form.polygon.length >= 3) {
+      raw.isPolygon = true;
+      raw.polygonCoordinates = form.polygon;
+    }
+    if (typeof form.radius === 'number' && form.radius > 0) {
+      raw.accuracy = form.radius;
+    }
+    return { ...site, acc: form.radius ?? site.acc, raw };
+  });
+}
+
+async function hentFormerForSynligeEgneLokaliteter(liste, seq) {
+  if (isOfflineMode() || map.getZoom() < 12) return;
+  const bounds = map.getBounds();
+  const north = bounds.getNorth();
+  const south = bounds.getSouth();
+  const east = bounds.getEast();
+  const west = bounds.getWest();
+  if (north - south > 0.5 || east - west > 1.0) return;
+
+  const mangler = liste
+    .filter((s) => s && s.id != null && typeof s.lat === 'number' && typeof s.lon === 'number')
+    .filter((s) => s.lat >= south && s.lat <= north && s.lon >= west && s.lon <= east)
+    .filter((s) => !(s.raw && s.raw.isPolygon && Array.isArray(s.raw.polygonCoordinates) && s.raw.polygonCoordinates.length >= 3))
+    .map((s) => String(s.id))
+    .filter((sid) => /^\d+$/.test(sid) && !privateShapeFetchedIds.has(sid))
+    .slice(0, 200);
+
+  if (!mangler.length) return;
+  mangler.forEach((sid) => privateShapeFetchedIds.add(sid));
+
+  try {
+    const qs = new URLSearchParams({
+      north: north.toFixed(5),
+      south: south.toFixed(5),
+      east: east.toFixed(5),
+      west: west.toFixed(5),
+      ids: mangler.join(','),
+    });
+    const resp = await fetch(`/api/private-site-shapes?${qs.toString()}`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const shapes = (data && data.shapes) || {};
+    let oppdatert = false;
+    Object.entries(shapes).forEach(([sid, form]) => {
+      privateShapeCache.set(sid, form);
+      oppdatert = true;
+    });
+    if (oppdatert && seq === fetchSeq) {
+      renderSites(berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter()), { fitToBounds: false });
+    }
+  } catch (_) {
+    // Best-effort: ved feil vises fortsatt punkt og nøyaktighet fra cachen
+  }
+}
+
 async function hentOgTegnLokaliteter(center, seq) {
   if (onlyOwnPrivateSites) {
     // For ikke-fugl vises kun egne private lokaliteter — unngå unødige bbox-kall mot AO.
@@ -1363,7 +1428,9 @@ async function hentOgTegnLokaliteter(center, seq) {
       }
     }
     if (seq !== fetchSeq) return;
-    renderSites(hentAlleEgnePrivateLokaliteter(), { fitToBounds: false });
+    const egne = berikEgneLokaliteterMedFormer(hentAlleEgnePrivateLokaliteter());
+    renderSites(egne, { fitToBounds: false });
+    hentFormerForSynligeEgneLokaliteter(egne, seq);
     return;
   }
 

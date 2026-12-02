@@ -2132,6 +2132,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._handle_ao_sites_api(parsed)
             elif parsed.path == '/api/ao-private-sites':
                 self._handle_ao_private_sites_api()
+            elif parsed.path == '/api/private-site-shapes':
+                self._handle_private_site_shapes_api(parsed)
             elif parsed.path == '/api/ao-areas':
                 self._handle_ao_areas_api(parsed)
             elif parsed.path == '/api/ao-autocomplete':
@@ -2343,6 +2345,23 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:
             # Ikke la dette knekke klienten – returner bare tom liste
             self._send_json({'sites': []})
+
+    def _handle_private_site_shapes_api(self, parsed):
+        """Hent polygon/radius fra AO3 ByBoundingBox for oppgitte private lokalitets-ID-er."""
+        from src.private_site_shapes import hent_private_site_former
+        params = parse_qs(parsed.query)
+        raw_ids = params.get('ids', [''])[0]
+        ider = [x.strip() for x in raw_ids.split(',') if x.strip()]
+        ao_base = os.environ.get('AO_URL', 'https://www.artsobservasjoner.no')
+        former = hent_private_site_former(
+            params.get('north', [None])[0],
+            params.get('south', [None])[0],
+            params.get('east', [None])[0],
+            params.get('west', [None])[0],
+            ider,
+            ao_base,
+        )
+        self._send_json({'shapes': {str(k): v for k, v in former.items()}})
 
     def _handle_ao_private_sites_api(self):
         """Hent alle brukerens private lokasjoner via BindUserSitesGrid."""
