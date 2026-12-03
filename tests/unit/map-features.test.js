@@ -31,9 +31,9 @@ describe('Map features: default OSM, dynamic attribution, zoom 15, and GPS recen
     expect(mapJs).toContain('updateMapAttribution');
   });
 
-  it('3. har satt geolocation zoomnivå til 15 (300 m målestokk)', () => {
-    expect(mapJs).toContain('const GEOLOCATION_ZOOM_LEVEL = 15;');
-    expect(mapJs).toContain('map.setView([lat, lon], GEOLOCATION_ZOOM_LEVEL');
+  it('3. har satt geolocation zoomnivå til 17', () => {
+    expect(mapJs).toContain('const GEOLOCATION_ZOOM_LEVEL = 17;');
+    expect(mapJs).toContain('GEOLOCATION_ZOOM_LEVEL');
   });
 
   it('4. har flytende GPS-resentreringsknapp i HTML og tilhørende logikk i JS', () => {

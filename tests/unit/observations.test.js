@@ -462,17 +462,17 @@ describe('renderObservations besøk', () => {
     const saveState = vi.fn();
     renderObservations(observations, obsListEl, {}, saveState);
 
-    const clockBtn = obsListEl.querySelector('.obs-group-time-btn');
-    expect(clockBtn).not.toBeNull();
-    expect(clockBtn.getAttribute('aria-label')).toBe('Set klokkeslett');
+    const editBtn = obsListEl.querySelector('.obs-group-edit-btn');
+    expect(editBtn).not.toBeNull();
+    expect(editBtn.getAttribute('aria-label')).toBe('Rediger lokalitet, aktivitet eller klokkeslett for alle observasjonar i gruppa');
 
-    clockBtn.click();
-    const modal = document.getElementById('time-modal');
+    editBtn.click();
+    const modal = document.getElementById('group-edit-modal');
     expect(modal).not.toBeNull();
-    expect(modal.querySelector('h3').textContent).toBe('🕐 Set klokkeslett');
+    expect(modal.querySelector('h3').textContent).toContain('Rediger gruppe');
     expect(modal.textContent).toContain('Frå');
     expect(modal.textContent).toContain('Til');
-    expect(modal.querySelector('#time-modal-apply').textContent).toBe('Set på alle');
+    expect(modal.querySelector('#group-edit-save').textContent).toBe('Lagra');
     modal.remove();
   });
 
