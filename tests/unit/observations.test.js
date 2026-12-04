@@ -464,16 +464,14 @@ describe('renderObservations besøk', () => {
 
     const editBtn = obsListEl.querySelector('.obs-group-edit-btn');
     expect(editBtn).not.toBeNull();
-    expect(editBtn.getAttribute('aria-label')).toBe('Rediger lokalitet, aktivitet eller klokkeslett for alle observasjonar i gruppa');
+    expect(editBtn.getAttribute('aria-label')).toBe('Rediger gruppe: Herdla');
 
+    const lytter = vi.fn();
+    document.addEventListener('obs:rediger-gruppe', lytter);
     editBtn.click();
-    const modal = document.getElementById('group-edit-modal');
-    expect(modal).not.toBeNull();
-    expect(modal.querySelector('h3').textContent).toContain('Rediger gruppe');
-    expect(modal.textContent).toContain('Frå');
-    expect(modal.textContent).toContain('Til');
-    expect(modal.querySelector('#group-edit-save').textContent).toBe('Lagra');
-    modal.remove();
+    document.removeEventListener('obs:rediger-gruppe', lytter);
+    expect(lytter).toHaveBeenCalledOnce();
+    expect(lytter.mock.calls[0][0].detail).toEqual({ visitKey: 'legacy:name:herdla' });
   });
 
   it('viser nynorsk enhet, alder, kjønn, metode og aktivitet i lista, men eksporterer pattedyr-kolonner i kanonisk bokmål til CSV', () => {
