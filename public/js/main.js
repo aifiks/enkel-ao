@@ -211,6 +211,29 @@ function saveState() {
  * setter aktiv plass på annen måte enn blyanten — GPS-dropdown, autocomplete,
  * kartvalg og manuell skriving. Da er man ikke lenger i det gamle besøket.
  */
+function handleOpenMapImmediately(options = {}) {
+  const hasCurrentPos = (
+    appState.currentPosition &&
+    typeof appState.currentPosition.lat === 'number' &&
+    typeof appState.currentPosition.lon === 'number' &&
+    !appState.currentPosition.isFallback
+  );
+
+  let userPos;
+  if (hasCurrentPos) {
+    userPos = appState.currentPosition;
+  } else {
+    const lastKnown = loadLastKnownPosition();
+    if (lastKnown && typeof lastKnown.lat === 'number' && typeof lastKnown.lon === 'number') {
+      userPos = { ...lastKnown, isFallback: true, isLastKnown: true };
+    } else {
+      userPos = { ...DEFAULT_MAP_CENTER, isFallback: true };
+    }
+  }
+
+  openMapPage(userPos, appState.currentAoSites || [], appState.currentAoSizeMeters || 1000, appState.selectedSpeciesGroup, '/', options);
+}
+
 function apneGruppeRedigeringForBesok(visitKey, utkast = null) {
   const erEtterreg = appState.etterregVisitKey === visitKey;
   const erApentBesokHer = !appState.etterregVisitKey && !!(appState.currentPlaceName || '').trim()
@@ -1212,29 +1235,6 @@ function setupEventListeners() {
     });
     // Fjernet auto-commit ved dropdown-endring - bruker må klikke grønn knapp
     // Pills (hurtigvalg) lagrer fortsatt umiddelbart
-  }
-
-  function handleOpenMapImmediately() {
-    const hasCurrentPos = (
-      appState.currentPosition &&
-      typeof appState.currentPosition.lat === 'number' &&
-      typeof appState.currentPosition.lon === 'number' &&
-      !appState.currentPosition.isFallback
-    );
-
-    let userPos;
-    if (hasCurrentPos) {
-      userPos = appState.currentPosition;
-    } else {
-      const lastKnown = loadLastKnownPosition();
-      if (lastKnown && typeof lastKnown.lat === 'number' && typeof lastKnown.lon === 'number') {
-        userPos = { ...lastKnown, isFallback: true, isLastKnown: true };
-      } else {
-        userPos = { ...DEFAULT_MAP_CENTER, isFallback: true };
-      }
-    }
-
-    openMapPage(userPos, appState.currentAoSites || [], appState.currentAoSizeMeters || 1000, appState.selectedSpeciesGroup);
   }
 
   const apneKartForAktivPlass = () => {
