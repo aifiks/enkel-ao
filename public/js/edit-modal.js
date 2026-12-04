@@ -4,13 +4,14 @@
  * stedet for en egen side. Gjenbruker photo-picker.js og coobserver-picker.js,
  * som også brukes av registrerings-modalen (✎ Flere felt i ②).
  */
-import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount } from './storage.js?v=v1.69.7';
+import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount, speciesDisplayName } from './storage.js?v=v1.69.7';
 import { initPhotoPicker } from './photo-picker.js?v=v1.69.7';
 import { initCoObserverPicker } from './coobserver-picker.js';
 import { initProjectPicker, lagreProsjekt } from './project-picker.js?v=v1.69.7';
 import { isoToDate, isoToTime, updateDateTimeInIso } from './datetime-helpers.js';
 import { loadSpeciesGroupLists } from './api.js?v=v1.69.7';
 import { fyllArtsgruppeSkjema } from './gruppe-skjema.js?v=v1.69.7';
+import { sokArter, buildSpeciesResultItem } from './species-search.js?v=v1.69.7';
 import { t, applyTranslations } from './i18n.js?v=v1.60.30';
 import { isValidPairCount, syncPairGenderOption } from './form-state.js?v=v1.60.30';
 
@@ -25,6 +26,16 @@ let currentObservations = null;
 let currentIdx = null;
 let currentOnSaved = null;
 
+// Tilstand for artssøk i modalen — eksisterende art vises med «Bytt art»-knapp
+// tilsvarende sendt.html, og artssøket krever eksplisitt valg fra artslista.
+let originalSpecies = null;
+let selectedSpecies = null;
+let previousSelectedSpecies = null;
+let speciesResults = [];
+let speciesActiveIndex = -1;
+let speciesDebounceTimer = null;
+let speciesSearchSeq = 0;
+
 function isOpen() {
   return !!(els && els.modal.style.display === 'flex');
 }
@@ -33,7 +44,16 @@ function queryEls() {
   return {
     modal: document.getElementById('observation-edit-modal'),
     form: document.getElementById('em-form'),
+    speciesSelectedRow: document.getElementById('em-species-selected-row'),
+    speciesDisplay: document.getElementById('em-species-display'),
+    speciesChangeBtn: document.getElementById('em-species-change-btn'),
+    speciesSearchWrap: document.getElementById('em-species-search-wrap'),
     species: document.getElementById('em-species'),
+    includeSubtaxa: document.getElementById('em-include-subtaxa'),
+    speciesResults: document.getElementById('em-species-results'),
+    speciesEmpty: document.getElementById('em-species-empty'),
+    speciesStatus: document.getElementById('em-species-status'),
+    speciesError: document.getElementById('em-species-error'),
     count: document.getElementById('em-count'),
     activity: document.getElementById('em-activity'),
     age: document.getElementById('em-age'),
@@ -64,7 +84,201 @@ function queryEls() {
 
 // Hjelper for å fylle aktiviteter, alder og kjønn per artsgruppe (8 = fugl, 11 = pattedyr)
 
+function hideSpeciesResults() {
+  speciesResults = [];
+  speciesActiveIndex = -1;
+  if (els && els.speciesResults) {
+    els.speciesResults.innerHTML = '';
+    els.speciesResults.hidden = true;
+  }
+}
+
+function clearSpeciesError() {
+  if (!els) return;
+  if (els.speciesError) {
+    els.speciesError.textContent = '';
+    els.speciesError.hidden = true;
+  }
+  els.species?.classList.remove('em-species-invalid');
+}
+
+function showSpeciesError(message) {
+  if (!els) return;
+  if (els.speciesError) {
+    els.speciesError.textContent = message;
+    els.speciesError.hidden = false;
+  }
+  els.species?.classList.add('em-species-invalid');
+}
+
+function speciesLabel(sp) {
+  return sp ? (speciesDisplayName(sp) || sp.taxonName || '') : '';
+}
+
+function sameSpecies(a, b) {
+  if (!a || !b) return false;
+  const aId = a.taxonId ?? a.id ?? '';
+  const bId = b.taxonId ?? b.id ?? '';
+  return a.taxonName === b.taxonName && String(aId) === String(bId);
+}
+
+function showSelectedSpeciesView() {
+  if (!els) return;
+  clearTimeout(speciesDebounceTimer);
+  speciesDebounceTimer = null;
+  speciesSearchSeq++;
+  hideSpeciesResults();
+  clearSpeciesError();
+  if (els.speciesStatus) els.speciesStatus.textContent = '';
+  if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
+  els.species.value = '';
+  els.species.classList.remove('species-selected');
+
+  if (els.speciesDisplay) {
+    els.speciesDisplay.textContent = '';
+    const currentText = speciesLabel(selectedSpecies);
+    if (selectedSpecies && originalSpecies && !sameSpecies(selectedSpecies, originalSpecies)) {
+      const newSpan = document.createElement('span');
+      newSpan.className = 'em-species-new';
+      newSpan.textContent = currentText;
+      const prevSpan = document.createElement('span');
+      prevSpan.className = 'em-species-prev';
+      prevSpan.textContent = ` (var ${speciesLabel(originalSpecies)})`;
+      els.speciesDisplay.appendChild(newSpan);
+      els.speciesDisplay.appendChild(prevSpan);
+    } else {
+      els.speciesDisplay.textContent = currentText;
+    }
+  }
+  if (els.speciesSelectedRow) els.speciesSelectedRow.hidden = false;
+  if (els.speciesSearchWrap) els.speciesSearchWrap.hidden = true;
+}
+
+function startSpeciesChange() {
+  if (!els) return;
+  clearTimeout(speciesDebounceTimer);
+  speciesDebounceTimer = null;
+  speciesSearchSeq++;
+  previousSelectedSpecies = selectedSpecies ? { ...selectedSpecies } : null;
+  selectedSpecies = null;
+  hideSpeciesResults();
+  clearSpeciesError();
+  if (els.speciesStatus) els.speciesStatus.textContent = '';
+  if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
+  if (els.speciesSelectedRow) els.speciesSelectedRow.hidden = true;
+  if (els.speciesSearchWrap) els.speciesSearchWrap.hidden = false;
+  els.species.value = '';
+  els.species.classList.remove('species-selected');
+  if (isOpen()) els.species.focus();
+}
+
+function chooseSpeciesItem(index) {
+  const item = speciesResults[index];
+  if (!item || !els) return;
+
+  selectedSpecies = { ...item };
+  previousSelectedSpecies = { ...item };
+  showSelectedSpeciesView();
+  if (els.speciesChangeBtn && typeof els.speciesChangeBtn.focus === 'function') {
+    els.speciesChangeBtn.focus();
+  }
+}
+
+function renderSpeciesResults() {
+  if (!els || !els.speciesResults) return;
+  els.speciesResults.innerHTML = '';
+
+  if (!speciesResults.length) {
+    els.speciesResults.hidden = true;
+    return;
+  }
+
+  speciesResults.forEach((item, index) => {
+    const div = buildSpeciesResultItem(item, index === speciesActiveIndex, () => {
+      chooseSpeciesItem(index);
+    });
+    els.speciesResults.appendChild(div);
+  });
+
+  els.speciesResults.hidden = false;
+  const activeEl = els.speciesResults.querySelector('[aria-selected="true"]');
+  if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+    activeEl.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+async function runSpeciesSearch(term) {
+  if (!els) return;
+  const seq = ++speciesSearchSeq;
+  const q = (term || '').trim();
+
+  if (q.length < 2) {
+    hideSpeciesResults();
+    if (els.speciesStatus) els.speciesStatus.textContent = '';
+    if (els.speciesEmpty) {
+      els.speciesEmpty.style.display = q.length ? 'block' : 'none';
+      if (q.length) els.speciesEmpty.textContent = t('species.type_more');
+    }
+    return;
+  }
+
+  if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
+  const includeSubtaxa = Boolean(els.includeSubtaxa && els.includeSubtaxa.checked);
+  const obs = currentObservations && currentObservations[currentIdx];
+  const speciesGroup = normaliserObsGruppeId(obs);
+
+  const res = await sokArter(q, {
+    includeSubtaxa,
+    speciesGroup,
+    onAoStart: () => {
+      if (seq === speciesSearchSeq && els.speciesStatus) {
+        els.speciesStatus.textContent = t('species.searching_ao');
+      }
+    },
+  });
+
+  if (seq !== speciesSearchSeq || !isOpen()) return;
+  if (els.speciesStatus) els.speciesStatus.textContent = '';
+
+  speciesResults = res.results;
+  speciesActiveIndex = speciesResults.length ? 0 : -1;
+  renderSpeciesResults();
+
+  if (els.speciesEmpty) {
+    if (!speciesResults.length) {
+      els.speciesEmpty.style.display = 'block';
+      if (res.source === 'offline_empty') {
+        els.speciesEmpty.textContent = speciesGroup === '8' ? t('species.no_offline_hits') : t('species.offline_birds_only');
+      } else if (res.source === 'ao') {
+        els.speciesEmpty.textContent = t('species.no_ao_hits');
+      } else if (res.source === 'non_bird_error') {
+        els.speciesEmpty.textContent = t('species.non_bird_offline_err');
+      } else {
+        els.speciesEmpty.textContent = t('species.no_local_hits');
+      }
+    } else {
+      els.speciesEmpty.style.display = 'none';
+    }
+  }
+}
+
 function closeModal() {
+  clearTimeout(speciesDebounceTimer);
+  speciesDebounceTimer = null;
+  speciesSearchSeq++;
+  originalSpecies = null;
+  selectedSpecies = null;
+  previousSelectedSpecies = null;
+  hideSpeciesResults();
+  clearSpeciesError();
+  if (els) {
+    if (els.speciesStatus) els.speciesStatus.textContent = '';
+    if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
+    els.species.value = '';
+    els.species?.classList.remove('species-selected');
+    if (els.speciesSelectedRow) els.speciesSelectedRow.hidden = false;
+    if (els.speciesSearchWrap) els.speciesSearchWrap.hidden = true;
+  }
   els.modal.style.display = 'none';
   currentObservations = null;
   currentIdx = null;
@@ -98,12 +312,74 @@ function ensureInit() {
     onChange: () => { prosjektEndret = true; },
   });
 
+  if (els.speciesChangeBtn) {
+    els.speciesChangeBtn.addEventListener('click', startSpeciesChange);
+  }
+
+  els.species.addEventListener('input', () => {
+    selectedSpecies = null;
+    els.species.classList.remove('species-selected');
+    clearSpeciesError();
+    clearTimeout(speciesDebounceTimer);
+    speciesDebounceTimer = setTimeout(() => {
+      runSpeciesSearch(els.species.value);
+    }, 250);
+  });
+
+  els.species.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && speciesResults.length) {
+      e.preventDefault();
+      speciesActiveIndex = (speciesActiveIndex + 1) % speciesResults.length;
+      renderSpeciesResults();
+    } else if (e.key === 'ArrowUp' && speciesResults.length) {
+      e.preventDefault();
+      speciesActiveIndex = (speciesActiveIndex - 1 + speciesResults.length) % speciesResults.length;
+      renderSpeciesResults();
+    } else if (e.key === 'Enter') {
+      if (els.speciesResults && !els.speciesResults.hidden && speciesResults.length && speciesActiveIndex >= 0) {
+        e.preventDefault();
+        chooseSpeciesItem(speciesActiveIndex);
+      } else if (!selectedSpecies) {
+        e.preventDefault();
+        clearTimeout(speciesDebounceTimer);
+        runSpeciesSearch(els.species.value);
+      }
+    }
+  });
+
+  if (els.includeSubtaxa) {
+    els.includeSubtaxa.addEventListener('change', () => {
+      if (els.species.value.trim().length >= 2) {
+        clearTimeout(speciesDebounceTimer);
+        runSpeciesSearch(els.species.value);
+      }
+    });
+  }
+
   els.cancelBtn.addEventListener('click', closeModal);
   els.modal.addEventListener('click', (e) => {
-    if (e.target === els.modal) closeModal();
+    if (e.target === els.modal) {
+      closeModal();
+    } else if (!e.target.closest('.em-species-field')) {
+      hideSpeciesResults();
+    }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isOpen()) closeModal();
+    if (e.key === 'Escape' && isOpen()) {
+      if (els.speciesResults && !els.speciesResults.hidden) {
+        hideSpeciesResults();
+        return;
+      }
+      if (els.speciesSearchWrap && !els.speciesSearchWrap.hidden && previousSelectedSpecies) {
+        selectedSpecies = { ...previousSelectedSpecies };
+        showSelectedSpeciesView();
+        if (els.speciesChangeBtn && typeof els.speciesChangeBtn.focus === 'function') {
+          els.speciesChangeBtn.focus();
+        }
+        return;
+      }
+      closeModal();
+    }
   });
 
   if (els.count) {
@@ -241,7 +517,25 @@ export function openEditModal(observations, index, onSaved) {
   currentIdx = index;
   currentOnSaved = onSaved;
 
-  els.species.value = (obs.species && obs.species.taxonName) || '';
+  clearTimeout(speciesDebounceTimer);
+  speciesDebounceTimer = null;
+  speciesSearchSeq++;
+  hideSpeciesResults();
+  clearSpeciesError();
+  if (els.speciesStatus) els.speciesStatus.textContent = '';
+  if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
+
+  originalSpecies = (obs.species && obs.species.taxonName) ? { ...obs.species } : null;
+  selectedSpecies = originalSpecies ? { ...originalSpecies } : null;
+  previousSelectedSpecies = selectedSpecies ? { ...selectedSpecies } : null;
+  if (els.includeSubtaxa) {
+    els.includeSubtaxa.checked = Boolean(selectedSpecies && selectedSpecies.isSub);
+  }
+  if (selectedSpecies) {
+    showSelectedSpeciesView();
+  } else {
+    startSpeciesChange();
+  }
   els.count.value = obs.count != null ? obs.count : '';
   els.age.value = ageBokmalName(obs.age || '');
   els.gender.value = genderBokmalName(obs.gender || '');
@@ -283,15 +577,32 @@ function handleSubmit(e) {
   const obs = currentObservations && currentObservations[currentIdx];
   if (!obs) return;
 
+  if ((els.speciesSearchWrap && !els.speciesSearchWrap.hidden) || !selectedSpecies || !selectedSpecies.taxonName) {
+    const usePickMsg = Boolean(els.speciesSearchWrap && !els.speciesSearchWrap.hidden && previousSelectedSpecies);
+    const key = usePickMsg ? 'sendt.pick_species_from_list' : 'index.em.species_required';
+    const fallback = usePickMsg
+      ? 'Velg en art fra trefflisten før du lagrer, eller trykk Escape for å beholde opprinnelig art.'
+      : 'Du må velge art fra artslisten.';
+    const msg = t(key);
+    showSpeciesError(msg === key ? fallback : msg);
+    els.species.focus();
+    if (els.species.value.trim().length >= 2 && (!els.speciesResults || els.speciesResults.hidden)) {
+      clearTimeout(speciesDebounceTimer);
+      runSpeciesSearch(els.species.value);
+    }
+    return;
+  }
+
   // Fanget ved registrering (observation-commit.js) — gjelder kun den opprinnelige
   // art+lokalitet+dato-kombinasjonen. Endres noen av dem her, kan ikke det gamle
   // AO-svaret lenger stoles på, og merket ville ellers misvisende bli hengende igjen.
   const gammelArt = obs.species && obs.species.taxonName;
+  const gammelTaxonId = obs.species && (obs.species.taxonId ?? obs.species.id);
   const gammeltSted = obs.placeName;
   const gammelDato = (obs.timestamp || '').slice(0, 10);
 
-  obs.species = obs.species || {};
-  obs.species.taxonName = els.species.value.trim();
+  obs.species = { ...selectedSpecies };
+  const nyTaxonId = obs.species.taxonId ?? obs.species.id;
 
   const rawCount = els.count.value.trim();
   if (!rawCount) {
@@ -364,6 +675,7 @@ function handleSubmit(e) {
 
   if (obs.rarityWarning
       && (obs.species.taxonName !== gammelArt
+          || String(nyTaxonId ?? '') !== String(gammelTaxonId ?? '')
           || obs.placeName !== gammeltSted
           || nyTimestamp.slice(0, 10) !== gammelDato)) {
     delete obs.rarityWarning;
