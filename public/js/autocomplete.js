@@ -85,8 +85,13 @@ export function sortLocationAutocompleteResults(results) {
  * @param {HTMLInputElement} placeInput - Stedsnavn input-felt
  * @param {Function} onSelect - Callback når bruker velger lokalitet (name, id)
  */
-export function initAutocomplete(placeInput, onSelect, getPosition = null, getSpeciesGroup = null) {
+export function initAutocomplete(placeInput, onSelect, getPosition = null, getSpeciesGroup = null, options = {}) {
   if (!placeInput) return;
+  if (getSpeciesGroup && typeof getSpeciesGroup === 'object') {
+    options = getSpeciesGroup;
+    getSpeciesGroup = null;
+  }
+  const hideOthersPrivate = Boolean(options && options.hideOthersPrivate);
 
   let debounceTimer = null;
   let currentResults = [];
@@ -153,9 +158,12 @@ export function initAutocomplete(placeInput, onSelect, getPosition = null, getSp
       const mineIds = new Set(getCachedPrivateSites().map(site => String(site.id)));
       return mineIds.has(String(s.id));
     };
-    const filterSites = (list) => onlyPrivate
-      ? list.filter(isOwnPrivateResult).map(s => ({ ...s, isMine: true, isPrivate: true }))
-      : list;
+    const filterSites = (list) => {
+      const base = onlyPrivate
+        ? list.filter(isOwnPrivateResult).map(s => ({ ...s, isMine: true, isPrivate: true }))
+        : list;
+      return hideOthersPrivate ? base.filter(r => isMineResult(r) || r.isPrivate !== true) : base;
+    };
     const mode = getNetworkMode();
 
     // 1. Streng Offline-modus: Søk utelukkende i lokalt mellomlager (IndexedDB), ingen nettverkskall

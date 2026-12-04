@@ -118,6 +118,7 @@ if (backLinkEl && returnToUrl !== '/') {
 const rawGroupParam = mapUrlParams.get('speciesGroup') || data.speciesGroup || '8';
 const activeSpeciesGroup = /^\d+$/.test(String(rawGroupParam).trim()) ? String(rawGroupParam).trim() : '8';
 const onlyOwnPrivateSites = mapUrlParams.get('mode') === 'private' || activeSpeciesGroup !== '8';
+const hideOthersPrivateInMap = Boolean(data.hideOthersPrivate);
 
 const PRIVATE_SHAPES_CACHE_KEY = 'ao_private_shapes_v1';
 const privateShapeCache = new Map();
@@ -180,7 +181,12 @@ function hentAlleEgnePrivateLokaliteter(options = {}) {
 }
 
 const startLokaliteter = Array.isArray(data.sites) ? data.sites : [];
-const mergedStartSites = mergeAoSitesWithPrivateCache(startLokaliteter, userPosition, sizeMeters);
+const mergedStartSites = mergeAoSitesWithPrivateCache(
+  startLokaliteter,
+  userPosition,
+  sizeMeters,
+  hideOthersPrivateInMap ? { includeOthersPrivate: false } : {},
+);
 const sites = onlyOwnPrivateSites
   ? mergeCachedSites(
       mergedStartSites.filter((s) => hasActiveAoLogin() && Boolean(s && s.isMine)),
@@ -1241,7 +1247,7 @@ function renderSites(sitesToRender, { fitToBounds = false } = {}) {
       if (site.id != null && manuallyPlacedSiteIds.has(String(site.id))) return;
 
       const isPrivate = isPrivateSite(site);
-      const showPrivateSites = shouldShowOthersPrivateSites();
+      const showPrivateSites = !hideOthersPrivateInMap && shouldShowOthersPrivateSites();
       const isMine = hasActiveAoLogin() && Boolean(site.isMine);
 
       if (onlyOwnPrivateSites && !isMine) return;
@@ -1506,7 +1512,10 @@ async function hentOgTegnLokaliteter(center, seq) {
     if (seq !== fetchSeq || (!bboxSites.length && !egneLokaliteter().length)) return;
 
     const merged = mergeAoSitesWithPrivateCache(
-      mergeCachedSites(egneLokaliteter(), bboxSites), { lat: center.lat, lon: center.lng }, sizeMeters,
+      mergeCachedSites(egneLokaliteter(), bboxSites),
+      { lat: center.lat, lon: center.lng },
+      sizeMeters,
+      hideOthersPrivateInMap ? { includeOthersPrivate: false } : {},
     );
     renderSites(merged, { fitToBounds: false });
   } finally {

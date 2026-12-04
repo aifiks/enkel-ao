@@ -47,8 +47,10 @@ import {
   updateCreateSiteBtnVisibility,
   initCreateSite,
 } from './location.js?v=v1.69.7';
-import { renderObservations, showGroupEditModal } from './observations.js?v=v1.69.7';
-import { getVisitTimeSpan, isVisitLocked, getObservationVisitKey } from './visits.js';
+import { renderObservations } from './observations.js?v=v1.69.7';
+import { getVisitTimeSpan, isVisitLocked, visitExists, findOpenVisitId } from './visits.js';
+import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.69.7';
+import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.69.7';
 import { updateSectionStates, pulseSearchFieldAndFocus } from './form-state.js?v=v1.69.7';
 import {
   fetchResults,
@@ -393,10 +395,47 @@ function commitFromActivity() {
   commitObservation(appState, dom, getCallbacks());
 }
 
-function apneKartForAktivGruppe() {
+function apneKartForAktivGruppe(ryddVentende = true) {
+  if (ryddVentende) {
+    hentOgFjernVentendeKartvalg();
+    hentOgFjernVentendeEditKartvalg();
+  }
   const privateSites = getCachedPrivateSites().map((s) => ({ ...s, isMine: true, isPrivate: true }));
   const returnTo = urlForArtsgruppe(appState.selectedSpeciesGroup);
-  openMapPage(appState.currentPosition, privateSites, 1000, appState.selectedSpeciesGroup, returnTo);
+  openMapPage(appState.currentPosition, privateSites, 1000, appState.selectedSpeciesGroup, returnTo, { hideOthersPrivate: true });
+}
+
+function apneGruppeRedigeringForBesok(visitKey, utkast = null) {
+  const erEtterreg = appState.etterregVisitKey === visitKey;
+  const erApentBesokHer = !appState.etterregVisitKey && !!(appState.currentPlaceName || '').trim()
+    && findOpenVisitId(appState.observations, appState.currentPlaceName, appState.currentPlaceId) === visitKey;
+
+  apneGruppeRedigering({
+    observations: appState.observations,
+    visitKey,
+    utkast,
+    lagre: saveState,
+    varsle: showToast,
+    sendingPagar: aoSendingPagar,
+    hentPosisjon: () => appState.currentPosition,
+    velgFraKart: (nyttUtkast) => {
+      lagreVentendeKartvalg(nyttUtkast);
+      apneKartForAktivGruppe(false);
+    },
+    etterLagring: ({ nyVisitKey, sted }) => {
+      if (sted && (erEtterreg || erApentBesokHer)) {
+        appState.currentPlaceName = sted.navn;
+        appState.currentPlaceId = sted.id ?? null;
+        saveCurrentPrivatePlace(sted.navn, appState.currentPlaceId);
+        if (dom.placeInput) {
+          dom.placeInput.value = sted.navn;
+          dom.placeInput.dataset.autofilled = 'true';
+        }
+      }
+      if (erEtterreg) appState.etterregVisitKey = nyVisitKey;
+      doRenderObservations();
+    },
+  });
 }
 
 // ============================================================
@@ -660,6 +699,23 @@ function setupEventListeners() {
     e.detail.antall = appState.observations.length;
   });
 
+  document.addEventListener('obs:rediger-gruppe', (e) => {
+    const visitKey = e.detail && e.detail.visitKey;
+    if (!visitKey) return;
+    if (aoSendingPagar()) {
+      showToast(t('observations.group_edit.sending_in_progress'), { raw: true, borderColor: '#f59e0b', duration: 3500 });
+      return;
+    }
+    apneGruppeRedigeringForBesok(visitKey);
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      hentOgFjernVentendeKartvalg();
+      hentOgFjernVentendeEditKartvalg();
+    }
+  });
+
   document.addEventListener('obs:bruk-lokalitet', (e) => {
     const placeName = ((e.detail && e.detail.placeName) || '').trim();
     if (!placeName) return;
@@ -775,20 +831,19 @@ async function init() {
   appState.currentPosition = loadLastKnownPosition();
 
   // Håndter retur fra kartet (/map.html)
+  const ventendeGruppe = hentOgFjernVentendeKartvalg();
+  const ventendeEdit = hentOgFjernVentendeEditKartvalg();
   const selectedLocation = localStorage.getItem('selectedLocation');
-  let pendingGroupEdit = null;
+  let gruppeKartvalg = null;
+  let editKartvalg = null;
   if (selectedLocation) {
     const selectedLocationId = localStorage.getItem('selectedLocationId');
     const selectedLocationIsMine = localStorage.getItem('selectedLocationIsMine');
-    let pendingGroupVisitKey = null;
-    try {
-      pendingGroupVisitKey = sessionStorage.getItem('pendingGroupEditVisitKey');
-      if (pendingGroupVisitKey) sessionStorage.removeItem('pendingGroupEditVisitKey');
-    } catch (_) {}
-
     const parsedId = selectedLocationId ? parseInt(selectedLocationId, 10) || selectedLocationId : null;
-    if (pendingGroupVisitKey) {
-      pendingGroupEdit = { visitKey: pendingGroupVisitKey, name: selectedLocation, id: parsedId };
+    if (ventendeEdit && appState.observations[ventendeEdit.index]) {
+      editKartvalg = { ...ventendeEdit, placeName: selectedLocation, placeId: parsedId };
+    } else if (ventendeGruppe && visitExists(appState.observations, ventendeGruppe.visitKey)) {
+      gruppeKartvalg = { ...ventendeGruppe, sted: { navn: selectedLocation, id: parsedId } };
     } else if (selectedLocationIsMine === '1' || erIdEgenPrivat(parsedId)) {
       appState.currentPlaceName = selectedLocation;
       appState.currentPlaceId = parsedId;
@@ -802,7 +857,10 @@ async function init() {
     localStorage.removeItem('selectedLocation');
     localStorage.removeItem('selectedLocationId');
     localStorage.removeItem('selectedLocationIsMine');
-  } else {
+  } else if (ventendeEdit && appState.observations[ventendeEdit.index]) {
+    editKartvalg = ventendeEdit;
+  }
+  if (!selectedLocation || gruppeKartvalg || editKartvalg) {
     const lagretPrivat = loadCurrentPrivatePlace();
     if (lagretPrivat) {
       appState.currentPlaceName = lagretPrivat.placeName;
@@ -883,33 +941,13 @@ async function init() {
       .catch(() => {});
   }
 
-  if (pendingGroupEdit) {
-    const groupItems = appState.observations.filter((o) => getObservationVisitKey(o) === pendingGroupEdit.visitKey);
-    if (groupItems.length > 0) {
-      let earliestMs = Infinity;
-      let latestMs = -Infinity;
-      groupItems.forEach((o) => {
-        const s = o.timestamp ? new Date(o.timestamp).getTime() : NaN;
-        const e = o.tilKlokkeslett ? new Date(o.tilKlokkeslett).getTime() : s;
-        if (!isNaN(s) && s < earliestMs) earliestMs = s;
-        if (!isNaN(e) && e > latestMs) latestMs = e;
-      });
-      const pad2 = (n) => String(n).padStart(2, '0');
-      const fmt = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-      const defaultFra = earliestMs < Infinity ? fmt(new Date(earliestMs)) : '';
-      const defaultTil = latestMs > -Infinity ? fmt(new Date(latestMs)) : '';
-      showGroupEditModal(
-        groupItems,
-        defaultFra,
-        defaultTil,
-        groupItems[0].placeName || '',
-        appState.observations,
-        dom.obsListEl,
-        getListButtons(),
-        saveState,
-        { name: pendingGroupEdit.name, id: pendingGroupEdit.id },
-      );
-    }
+  if (gruppeKartvalg) {
+    apneGruppeRedigeringForBesok(gruppeKartvalg.visitKey, gruppeKartvalg);
+  } else if (editKartvalg) {
+    openEditModal(appState.observations, editKartvalg.index, () => {
+      doRenderObservations();
+      saveState();
+    }, editKartvalg);
   }
 
   logPageView();

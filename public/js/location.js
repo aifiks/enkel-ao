@@ -103,7 +103,7 @@ export function shouldShowOthersPrivateSites() {
  * @param {number} searchRadiusMeters - Søkeradius i meter
  * @returns {Array} - Sammenslått og filtrert liste
  */
-export function mergeAoSitesWithPrivateCache(sites, referencePosition, searchRadiusMeters) {
+export function mergeAoSitesWithPrivateCache(sites, referencePosition, searchRadiusMeters, options = {}) {
   // Slå sammen bbox-sites med cachet liste over mine private lokasjoner
   const cachedPrivate = getCachedPrivateSites();
   const cachedIds = new Set(cachedPrivate.map(s => String(s.id)));
@@ -136,7 +136,10 @@ export function mergeAoSitesWithPrivateCache(sites, referencePosition, searchRad
 
   // Andres private lokasjoner vises kun hvis brukeren har skrudd det på — samme
   // valg som styrer kartet (settings.html). Egne private (isMine) vises alltid.
-  const showOthersPrivate = shouldShowOthersPrivateSites();
+  // Kan overstyres med options.includeOthersPrivate = false (f.eks. ved redigering).
+  const showOthersPrivate = options.includeOthersPrivate !== undefined
+    ? Boolean(options.includeOthersPrivate)
+    : shouldShowOthersPrivateSites();
   return [...markedBbox, ...extraPrivate]
     .filter(s => s.isMine || !isPrivateSite(s) || showOthersPrivate);
 }
@@ -154,10 +157,14 @@ export function mergeAoSitesWithPrivateCache(sites, referencePosition, searchRad
  *   eller 'avstand' (kun avstand, uavhengig av type)
  * @returns {Array} - Oppdatert liste med sites
  */
-export function setAoSiteSuggestions(sites, currentPosition, dropdown, aoSitesEl, placeInput, setCurrentPlace, searchRadiusMeters, sortMode = 'standard', onlyMine = false) {
+export function setAoSiteSuggestions(sites, currentPosition, dropdown, aoSitesEl, placeInput, setCurrentPlace, searchRadiusMeters, sortMode = 'standard', onlyMine = false, options = {}) {
+  if (onlyMine && typeof onlyMine === 'object') {
+    options = onlyMine;
+    onlyMine = Boolean(options.onlyMine);
+  }
   console.log('currentPosition:', currentPosition);
 
-  const mergedSites = mergeAoSitesWithPrivateCache(sites, currentPosition, searchRadiusMeters);
+  const mergedSites = mergeAoSitesWithPrivateCache(sites, currentPosition, searchRadiusMeters, options);
   const currentAoSites = onlyMine ? mergedSites.filter(s => s && s.isMine) : mergedSites;
 
   if (!dropdown) return currentAoSites;
@@ -641,7 +648,11 @@ export function openMap(position) {
  * @param {number} sizeMeters - Valgt søkeradius i meter — kartet bruker denne
  *   uendret når det henter nye lokaliteter ved panorering
  */
-export function openMapPage(userPosition, sites, sizeMeters, speciesGroup = '8', returnTo = '/') {
+export function openMapPage(userPosition, sites, sizeMeters, speciesGroup = '8', returnTo = '/', options = {}) {
+  if (speciesGroup && typeof speciesGroup === 'object') {
+    options = speciesGroup;
+    speciesGroup = '8';
+  }
   const hasValidCoords = userPosition
     && typeof userPosition.lat === 'number' && !isNaN(userPosition.lat)
     && typeof userPosition.lon === 'number' && !isNaN(userPosition.lon)
@@ -709,12 +720,14 @@ export function openMapPage(userPosition, sites, sizeMeters, speciesGroup = '8',
   }
 
   // Lagre data i localStorage (med fallback uten lokalitetsliste ved full kvote)
+  const hideOthersPrivate = Boolean(options && options.hideOthersPrivate);
   const mapData = {
     userPosition: effectivePosition,
     sites: sitesToStore,
     sizeMeters: effectiveSizeMeters,
     speciesGroup: effectiveSpeciesGroup,
     returnTo: safeReturnTo,
+    ...(hideOthersPrivate ? { hideOthersPrivate: true } : {}),
   };
 
   try {
@@ -728,6 +741,7 @@ export function openMapPage(userPosition, sites, sizeMeters, speciesGroup = '8',
         sizeMeters: effectiveSizeMeters,
         speciesGroup: effectiveSpeciesGroup,
         returnTo: safeReturnTo,
+        ...(hideOthersPrivate ? { hideOthersPrivate: true } : {}),
       }));
     } catch (_) {
       // Ignorer — map.html faller tilbake til siste kjente posisjon / standardposisjon

@@ -35,6 +35,7 @@ import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, initLocation, openMap, openMa
 import { renderObservations } from './observations.js?v=v1.69.7';
 import { getVisitTimeSpan, isVisitLocked, visitExists, findOpenVisitId } from './visits.js';
 import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.69.7';
+import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.69.7';
 
 // Nye moduler
 import { updateSectionStates, pulseSearchFieldAndFocus, syncPairGenderOption } from './form-state.js?v=v1.61.0';
@@ -1018,7 +1019,10 @@ function setupEventListeners() {
   });
 
   window.addEventListener('pageshow', (e) => {
-    if (e.persisted) hentOgFjernVentendeKartvalg();
+    if (e.persisted) {
+      hentOgFjernVentendeKartvalg();
+      hentOgFjernVentendeEditKartvalg();
+    }
   });
 
   document.addEventListener('obs:bruk-lokalitet', (e) => {
@@ -1235,6 +1239,7 @@ function setupEventListeners() {
 
   const apneKartForAktivPlass = () => {
     hentOgFjernVentendeKartvalg();
+    hentOgFjernVentendeEditKartvalg();
     handleOpenMapImmediately();
   };
 
@@ -1357,12 +1362,16 @@ async function init() {
 
   // Sjekk om bruker har valgt lokalitet fra kartet
   const ventendeGruppe = hentOgFjernVentendeKartvalg();
+  const ventendeEdit = hentOgFjernVentendeEditKartvalg();
   const selectedLocation = localStorage.getItem('selectedLocation');
   let gruppeKartvalg = null;
+  let editKartvalg = null;
   if (selectedLocation) {
     const selectedLocationId = localStorage.getItem('selectedLocationId');
     const valgtId = selectedLocationId ? parseInt(selectedLocationId, 10) || selectedLocationId : null;
-    if (ventendeGruppe && visitExists(appState.observations, ventendeGruppe.visitKey)) {
+    if (ventendeEdit && appState.observations[ventendeEdit.index]) {
+      editKartvalg = { ...ventendeEdit, placeName: selectedLocation, placeId: valgtId };
+    } else if (ventendeGruppe && visitExists(appState.observations, ventendeGruppe.visitKey)) {
       gruppeKartvalg = { ...ventendeGruppe, sted: { navn: selectedLocation, id: valgtId } };
     } else {
       avsluttEtterregistrering();
@@ -1377,8 +1386,10 @@ async function init() {
     localStorage.removeItem('selectedLocation');
     localStorage.removeItem('selectedLocationId');
     localStorage.removeItem('selectedLocationIsMine');
+  } else if (ventendeEdit && appState.observations[ventendeEdit.index]) {
+    editKartvalg = ventendeEdit;
   }
-  if (!selectedLocation || gruppeKartvalg) {
+  if (!selectedLocation || gruppeKartvalg || editKartvalg) {
     // Ingen eksplisitt kartvalg akkurat nå — gjenopprett lokasjonen brukeren
     // satt FØR en reload (Mac/PC uten GPS mister ellers valget ved hver
     // Cmd+R, siden loadState() over kun kan gjette den fra siste lagrede
@@ -1440,7 +1451,7 @@ async function init() {
   }
 
   // Hvis lokalitet ble valgt fra kart for hovedskjemaet, sett fokus på art-feltet
-  if (selectedLocation && !gruppeKartvalg) {
+  if (selectedLocation && !gruppeKartvalg && !editKartvalg) {
     pulseSearchFieldAndFocus(appState, dom);
     varsleLokalitetValgt();
   }
@@ -1477,6 +1488,11 @@ async function init() {
 
   if (gruppeKartvalg) {
     apneGruppeRedigeringForBesok(gruppeKartvalg.visitKey, gruppeKartvalg);
+  } else if (editKartvalg) {
+    openEditModal(appState.observations, editKartvalg.index, () => {
+      doRenderObservations();
+      saveState();
+    }, editKartvalg);
   }
 
   try {

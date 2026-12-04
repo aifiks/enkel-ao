@@ -4,16 +4,19 @@
  * stedet for en egen side. Gjenbruker photo-picker.js og coobserver-picker.js,
  * som også brukes av registrerings-modalen (✎ Flere felt i ②).
  */
-import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount, speciesDisplayName } from './storage.js?v=v1.69.7';
+import { saveObservations, lastSaveError, activityDisplayName, activityBokmalName, ageDisplayName, ageBokmalName, genderDisplayName, genderBokmalName, unitDisplayName, unitBokmalName, discoveryMethodDisplayName, discoveryMethodBokmalName, loadAllowUnknownCount, speciesDisplayName, loadLastKnownPosition } from './storage.js?v=v1.69.7';
 import { initPhotoPicker } from './photo-picker.js?v=v1.69.7';
 import { initCoObserverPicker } from './coobserver-picker.js';
 import { initProjectPicker, lagreProsjekt } from './project-picker.js?v=v1.69.7';
 import { isoToDate, isoToTime, updateDateTimeInIso } from './datetime-helpers.js';
-import { loadSpeciesGroupLists } from './api.js?v=v1.69.7';
+import { loadSpeciesGroupLists, fetchAoSites, ensureAoPrivateSites } from './api.js?v=v1.69.7';
 import { fyllArtsgruppeSkjema } from './gruppe-skjema.js?v=v1.69.7';
 import { sokArter, buildSpeciesResultItem } from './species-search.js?v=v1.69.7';
-import { t, applyTranslations } from './i18n.js?v=v1.60.30';
-import { isValidPairCount, syncPairGenderOption } from './form-state.js?v=v1.60.30';
+import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, openMapPage } from './location.js?v=v1.69.7';
+import { initAutocomplete } from './autocomplete.js?v=v1.69.7';
+import { isOfflineMode, getAllOfflineLocations, fetchLocationsWithNetworkMode } from './offline-db.js?v=v1.69.7';
+import { t, applyTranslations } from './i18n.js?v=v1.69.7';
+import { isValidPairCount, syncPairGenderOption } from './form-state.js?v=v1.69.7';
 
 let els = null;
 let photoPicker = null;
@@ -35,6 +38,37 @@ let speciesResults = [];
 let speciesActiveIndex = -1;
 let speciesDebounceTimer = null;
 let speciesSearchSeq = 0;
+
+// Tilstand for lokasjonsendring (GPS-nål, autocomplete og karttur)
+const VENTENDE_EDIT_KARTVALG_NOKKEL = 'editModalPendingMap_v1';
+let selectedPlaceId = null;
+let gpsSearchSeq = 0;
+let lastGpsPosition = null;
+let lastGpsSites = [];
+
+function lagreVentendeEditKartvalg(utkast) {
+  try {
+    sessionStorage.setItem(VENTENDE_EDIT_KARTVALG_NOKKEL, JSON.stringify(utkast));
+  } catch {
+    try {
+      const utenBilde = { ...utkast, photo: undefined };
+      sessionStorage.setItem(VENTENDE_EDIT_KARTVALG_NOKKEL, JSON.stringify(utenBilde));
+    } catch {
+      // sessionStorage utilgjengelig — kartvalget blir da et vanlig plassvalg
+    }
+  }
+}
+
+export function hentOgFjernVentendeEditKartvalg() {
+  try {
+    const raw = sessionStorage.getItem(VENTENDE_EDIT_KARTVALG_NOKKEL);
+    sessionStorage.removeItem(VENTENDE_EDIT_KARTVALG_NOKKEL);
+    const utkast = raw ? JSON.parse(raw) : null;
+    return utkast && typeof utkast.index === 'number' ? utkast : null;
+  } catch {
+    return null;
+  }
+}
 
 function isOpen() {
   return !!(els && els.modal.style.display === 'flex');
@@ -63,6 +97,10 @@ function queryEls() {
     unit: document.getElementById('em-unit'),
     discoveryMethod: document.getElementById('em-discovery-method'),
     place: document.getElementById('em-place'),
+    placeGpsBtn: document.getElementById('em-place-gps-btn'),
+    placeMapBtn: document.getElementById('em-place-map-btn'),
+    placeStatus: document.getElementById('em-place-status'),
+    placeGpsDropdown: document.getElementById('em-place-gps-dropdown'),
     date: document.getElementById('em-date'),
     timeFrom: document.getElementById('em-time-from'),
     timeTo: document.getElementById('em-time-to'),
@@ -262,14 +300,190 @@ async function runSpeciesSearch(term) {
   }
 }
 
+function hidePlaceGpsDropdown() {
+  if (els && els.placeGpsDropdown) {
+    els.placeGpsDropdown.innerHTML = '';
+    els.placeGpsDropdown.style.display = 'none';
+  }
+}
+
+function setPlaceStatus(message) {
+  if (!els || !els.placeStatus) return;
+  if (!message) {
+    els.placeStatus.textContent = '';
+    els.placeStatus.style.display = 'none';
+  } else {
+    els.placeStatus.textContent = message;
+    els.placeStatus.style.display = 'block';
+  }
+}
+
+async function applyGpsSitesForPosition(pos, seq) {
+  const obs = currentObservations && currentObservations[currentIdx];
+  const groupId = normaliserObsGruppeId(obs);
+  let sites = [];
+  try {
+    if (isOfflineMode()) {
+      sites = await getAllOfflineLocations().catch(() => []);
+    } else {
+      const res = await fetchLocationsWithNetworkMode(pos.lat, pos.lon, 1000, {
+        ensureTokens: ensureAoPrivateSites,
+        fetchOnline: fetchAoSites,
+        persistOpportunistic: true,
+      });
+      sites = res.sites || [];
+    }
+  } catch (err) {
+    console.warn('Feil ved henting av AO-lokaliteter i redigeringsmodal', err);
+    sites = [];
+  }
+
+  if (seq !== gpsSearchSeq || !isOpen()) return;
+  if (groupId !== '8') {
+    sites = sites.filter((s) => s && s.isMine);
+  }
+  lastGpsSites = sites;
+
+  const filtered = setAoSiteSuggestions(
+    sites,
+    pos,
+    els.placeGpsDropdown,
+    els.placeStatus,
+    els.place,
+    (name, siteId) => {
+      selectedPlaceId = siteId ?? null;
+      setPlaceStatus('');
+    },
+    1000,
+    'standard',
+    groupId !== '8',
+    { includeOthersPrivate: false },
+  );
+
+  if (filtered && filtered.length) {
+    const accStr = pos && typeof pos.accuracy === 'number' ? ` (±${Math.round(pos.accuracy)} m)` : '';
+    setPlaceStatus(`${t('location.fetched_prefix')}${accStr}`);
+  }
+}
+
+async function runEditModalGpsSearch() {
+  if (!els || !els.placeGpsBtn) return;
+  const seq = ++gpsSearchSeq;
+  hidePlaceGpsDropdown();
+
+  if (isOfflineMode()) {
+    const fallbackPos = lastGpsPosition || loadLastKnownPosition() || { ...DEFAULT_MAP_CENTER, isFallback: true };
+    els.placeGpsBtn.disabled = true;
+    setPlaceStatus(t('location.fetching'));
+    try {
+      await applyGpsSitesForPosition(fallbackPos, seq);
+    } finally {
+      if (seq === gpsSearchSeq && els && els.placeGpsBtn) els.placeGpsBtn.disabled = false;
+    }
+    return;
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+    setPlaceStatus(t('location.not_supported'));
+    return;
+  }
+
+  els.placeGpsBtn.disabled = true;
+  setPlaceStatus(t('location.fetching'));
+
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      if (seq !== gpsSearchSeq || !isOpen()) return;
+      const coords = {
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+      };
+      lastGpsPosition = coords;
+      await applyGpsSitesForPosition(coords, seq);
+      if (seq === gpsSearchSeq && els && els.placeGpsBtn) els.placeGpsBtn.disabled = false;
+    },
+    async (err) => {
+      console.warn('Geolokasjon feilet i redigeringsmodal', err);
+      if (seq !== gpsSearchSeq) return;
+      setPlaceStatus(t('location.fetch_failed'));
+      if (els && els.placeGpsBtn) els.placeGpsBtn.disabled = false;
+    },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+  );
+}
+
+function handleEditModalMapClick() {
+  if (!els || !currentObservations || currentIdx == null) return;
+  const obs = currentObservations[currentIdx];
+  if (!obs) return;
+
+  const actOpt = els.activity && els.activity.options[els.activity.selectedIndex];
+  const activityLabel = (actOpt && actOpt.value !== '')
+    ? ((actOpt.dataset && actOpt.dataset.canonicalLabel) || activityBokmalName((actOpt.text || '').trim()))
+    : '';
+
+  lagreVentendeEditKartvalg({
+    index: currentIdx,
+    originalTimestamp: obs.timestamp || '',
+    originalSpecies,
+    selectedSpecies,
+    previousSelectedSpecies,
+    includeSubtaxa: Boolean(els.includeSubtaxa && els.includeSubtaxa.checked),
+    count: els.count.value,
+    activity: activityLabel,
+    age: els.age.value,
+    gender: els.gender.value,
+    unit: els.unit ? els.unit.value : '',
+    discoveryMethod: els.discoveryMethod ? els.discoveryMethod.value : '',
+    placeName: els.place.value,
+    placeId: selectedPlaceId,
+    date: els.date.value,
+    timeFrom: els.timeFrom.value,
+    timeTo: els.timeTo.value,
+    comment: els.comment.value,
+    hideUntil: els.hideUntil.value,
+    uncertain: els.uncertain.checked,
+    notSpontaneous: els.notSpontaneous.checked,
+    interesting: els.interesting.checked,
+    notRefound: els.notRefound.checked,
+    notFound: els.notFound.checked,
+    secondhand: els.secondhand.checked,
+    privateComment: els.privateComment.value,
+    coObservers: coObserverPicker ? coObserverPicker.getSelected() : [],
+    project: projectPicker ? projectPicker.getValue() : null,
+    prosjektEndret,
+    photo: photoPicker ? photoPicker.getValue() : undefined,
+  });
+
+  let userPos = null;
+  if (obs.position && typeof obs.position.lat === 'number' && typeof obs.position.lon === 'number') {
+    userPos = obs.position;
+  } else if (lastGpsPosition && typeof lastGpsPosition.lat === 'number' && typeof lastGpsPosition.lon === 'number') {
+    userPos = lastGpsPosition;
+  } else {
+    userPos = loadLastKnownPosition() || { ...DEFAULT_MAP_CENTER, isFallback: true };
+  }
+
+  const groupId = normaliserObsGruppeId(obs);
+  const returnTo = (typeof window !== 'undefined' && window.location && window.location.pathname.includes('arter.html'))
+    ? `${window.location.pathname}${window.location.search || ''}`
+    : '/';
+  openMapPage(userPos, lastGpsSites, 1000, groupId, returnTo, { hideOthersPrivate: true });
+}
+
 function closeModal() {
   clearTimeout(speciesDebounceTimer);
   speciesDebounceTimer = null;
   speciesSearchSeq++;
+  gpsSearchSeq++;
+  selectedPlaceId = null;
   originalSpecies = null;
   selectedSpecies = null;
   previousSelectedSpecies = null;
   hideSpeciesResults();
+  hidePlaceGpsDropdown();
+  setPlaceStatus('');
   clearSpeciesError();
   if (els) {
     if (els.speciesStatus) els.speciesStatus.textContent = '';
@@ -356,16 +570,55 @@ function ensureInit() {
     });
   }
 
+  if (els.place) {
+    initAutocomplete(
+      els.place,
+      (name, id) => {
+        selectedPlaceId = id ?? null;
+        hidePlaceGpsDropdown();
+      },
+      () => {
+        const obs = currentObservations && currentObservations[currentIdx];
+        if (obs && obs.position && typeof obs.position.lat === 'number' && typeof obs.position.lon === 'number') {
+          return obs.position;
+        }
+        return lastGpsPosition || loadLastKnownPosition() || null;
+      },
+      () => normaliserObsGruppeId(currentObservations && currentObservations[currentIdx]),
+      { hideOthersPrivate: true },
+    );
+    els.place.addEventListener('input', () => {
+      selectedPlaceId = null;
+    });
+  }
+
+  if (els.placeGpsBtn) {
+    els.placeGpsBtn.addEventListener('click', runEditModalGpsSearch);
+  }
+
+  if (els.placeMapBtn) {
+    els.placeMapBtn.addEventListener('click', handleEditModalMapClick);
+  }
+
   els.cancelBtn.addEventListener('click', closeModal);
   els.modal.addEventListener('click', (e) => {
     if (e.target === els.modal) {
       closeModal();
-    } else if (!e.target.closest('.em-species-field')) {
+      return;
+    }
+    if (!e.target.closest('.em-species-field')) {
       hideSpeciesResults();
+    }
+    if (!e.target.closest('.em-place-field')) {
+      hidePlaceGpsDropdown();
     }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isOpen()) {
+      if (els.placeGpsDropdown && els.placeGpsDropdown.style.display !== 'none') {
+        hidePlaceGpsDropdown();
+        return;
+      }
       if (els.speciesResults && !els.speciesResults.hidden) {
         hideSpeciesResults();
         return;
@@ -508,7 +761,7 @@ async function populateGroupSelects(obs) {
  * @param {() => void} onSaved - kalles etter vellykket lagring, slik at kalleren kan
  *   re-rendre listen (modalen lagrer selv til localStorage, men rendrer ikke om lista)
  */
-export function openEditModal(observations, index, onSaved) {
+export function openEditModal(observations, index, onSaved, draft = null) {
   ensureInit();
   const obs = observations[index];
   if (!obs) return;
@@ -520,46 +773,63 @@ export function openEditModal(observations, index, onSaved) {
   clearTimeout(speciesDebounceTimer);
   speciesDebounceTimer = null;
   speciesSearchSeq++;
+  gpsSearchSeq++;
   hideSpeciesResults();
+  hidePlaceGpsDropdown();
+  setPlaceStatus('');
   clearSpeciesError();
   if (els.speciesStatus) els.speciesStatus.textContent = '';
   if (els.speciesEmpty) els.speciesEmpty.style.display = 'none';
 
-  originalSpecies = (obs.species && obs.species.taxonName) ? { ...obs.species } : null;
-  selectedSpecies = originalSpecies ? { ...originalSpecies } : null;
-  previousSelectedSpecies = selectedSpecies ? { ...selectedSpecies } : null;
+  if (draft) {
+    originalSpecies = draft.originalSpecies ? { ...draft.originalSpecies } : null;
+    selectedSpecies = draft.selectedSpecies ? { ...draft.selectedSpecies } : null;
+    previousSelectedSpecies = draft.previousSelectedSpecies ? { ...draft.previousSelectedSpecies } : null;
+  } else {
+    originalSpecies = (obs.species && obs.species.taxonName) ? { ...obs.species } : null;
+    selectedSpecies = originalSpecies ? { ...originalSpecies } : null;
+    previousSelectedSpecies = selectedSpecies ? { ...selectedSpecies } : null;
+  }
   if (els.includeSubtaxa) {
-    els.includeSubtaxa.checked = Boolean(selectedSpecies && selectedSpecies.isSub);
+    els.includeSubtaxa.checked = draft
+      ? Boolean(draft.includeSubtaxa)
+      : Boolean(selectedSpecies && selectedSpecies.isSub);
   }
   if (selectedSpecies) {
     showSelectedSpeciesView();
   } else {
     startSpeciesChange();
   }
-  els.count.value = obs.count != null ? obs.count : '';
-  els.age.value = ageBokmalName(obs.age || '');
-  els.gender.value = genderBokmalName(obs.gender || '');
-  els.place.value = obs.placeName || '';
-  els.date.value = isoToDate(obs.timestamp);
-  els.timeFrom.value = isoToTime(obs.timestamp);
-  els.timeTo.value = isoToTime(obs.tilKlokkeslett);
-  els.comment.value = obs.comment || '';
-  els.hideUntil.value = obs.hideUntil || '';
-  els.uncertain.checked = !!obs.uncertain;
-  els.notSpontaneous.checked = !!obs.notSpontaneous;
-  els.interesting.checked = !!obs.interesting;
-  els.notRefound.checked = !!obs.notRefound;
-  els.notFound.checked = !!obs.notFound;
-  els.secondhand.checked = !!obs.secondhand;
-  els.privateComment.value = obs.privateComment || '';
+
+  els.count.value = draft && draft.count !== undefined ? draft.count : (obs.count != null ? obs.count : '');
+  els.age.value = ageBokmalName(draft && draft.age !== undefined ? draft.age : (obs.age || ''));
+  els.gender.value = genderBokmalName(draft && draft.gender !== undefined ? draft.gender : (obs.gender || ''));
+  els.place.value = draft && draft.placeName !== undefined ? draft.placeName : (obs.placeName || '');
+  selectedPlaceId = draft && draft.placeId !== undefined ? (draft.placeId ?? null) : (obs.placeId ?? null);
+  els.date.value = draft && draft.date !== undefined ? draft.date : isoToDate(obs.timestamp);
+  els.timeFrom.value = draft && draft.timeFrom !== undefined ? draft.timeFrom : isoToTime(obs.timestamp);
+  els.timeTo.value = draft && draft.timeTo !== undefined ? draft.timeTo : isoToTime(obs.tilKlokkeslett);
+  els.comment.value = draft && draft.comment !== undefined ? draft.comment : (obs.comment || '');
+  els.hideUntil.value = draft && draft.hideUntil !== undefined ? draft.hideUntil : (obs.hideUntil || '');
+  els.uncertain.checked = draft ? !!draft.uncertain : !!obs.uncertain;
+  els.notSpontaneous.checked = draft ? !!draft.notSpontaneous : !!obs.notSpontaneous;
+  els.interesting.checked = draft ? !!draft.interesting : !!obs.interesting;
+  els.notRefound.checked = draft ? !!draft.notRefound : !!obs.notRefound;
+  els.notFound.checked = draft ? !!draft.notFound : !!obs.notFound;
+  els.secondhand.checked = draft ? !!draft.secondhand : !!obs.secondhand;
+  els.privateComment.value = draft && draft.privateComment !== undefined ? draft.privateComment : (obs.privateComment || '');
 
   photoPicker.resetToUntouched();
-  if (obs.photo) photoPicker.loadExisting(obs.photo);
+  if (draft && draft.photo) {
+    photoPicker.loadExisting(draft.photo);
+  } else if (!draft && obs.photo) {
+    photoPicker.loadExisting(obs.photo);
+  }
 
-  coObserverPicker.setSelected(obs.coObservers);
+  coObserverPicker.setSelected(draft ? draft.coObservers : obs.coObservers);
 
-  projectPicker.setValue(obs.project);
-  prosjektEndret = false;
+  projectPicker.setValue(draft && draft.project !== undefined ? draft.project : obs.project);
+  prosjektEndret = draft ? Boolean(draft.prosjektEndret) : false;
 
   if (els.genderPairHint) {
     els.genderPairHint.textContent = '';
@@ -567,7 +837,17 @@ export function openEditModal(observations, index, onSaved) {
   }
   syncPairGenderOption(els.gender, els.count ? els.count.value : '', { hintEl: els.genderPairHint });
 
-  populateGroupSelects(obs);
+  const obsForSelects = draft
+    ? {
+      ...obs,
+      activity: draft.activity !== undefined ? draft.activity : obs.activity,
+      age: draft.age !== undefined ? draft.age : obs.age,
+      gender: draft.gender !== undefined ? draft.gender : obs.gender,
+      unit: draft.unit !== undefined ? draft.unit : obs.unit,
+      discoveryMethod: draft.discoveryMethod !== undefined ? draft.discoveryMethod : obs.discoveryMethod,
+    }
+    : obs;
+  populateGroupSelects(obsForSelects);
 
   els.modal.style.display = 'flex';
 }
@@ -599,6 +879,7 @@ function handleSubmit(e) {
   const gammelArt = obs.species && obs.species.taxonName;
   const gammelTaxonId = obs.species && (obs.species.taxonId ?? obs.species.id);
   const gammeltSted = obs.placeName;
+  const gammelPlaceId = obs.placeId ?? null;
   const gammelDato = (obs.timestamp || '').slice(0, 10);
 
   obs.species = { ...selectedSpecies };
@@ -647,6 +928,11 @@ function handleSubmit(e) {
     delete obs.discoveryMethod;
   }
   obs.placeName = els.place.value.trim();
+  if (selectedPlaceId) {
+    obs.placeId = selectedPlaceId;
+  } else {
+    delete obs.placeId;
+  }
 
   const nyTimestamp = updateDateTimeInIso(obs.timestamp, els.date.value, els.timeFrom.value);
   const nyTilKlokkeslett = els.timeTo.value
@@ -677,6 +963,7 @@ function handleSubmit(e) {
       && (obs.species.taxonName !== gammelArt
           || String(nyTaxonId ?? '') !== String(gammelTaxonId ?? '')
           || obs.placeName !== gammeltSted
+          || String(obs.placeId ?? '') !== String(gammelPlaceId ?? '')
           || nyTimestamp.slice(0, 10) !== gammelDato)) {
     delete obs.rarityWarning;
   }

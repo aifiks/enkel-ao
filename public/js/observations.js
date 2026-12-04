@@ -7,7 +7,7 @@ import { showToast } from './ui.js';
 import { t } from './i18n.js?v=v1.69.7';
 import { toLocalISOString } from './utils.js';
 import { getObservationVisitKey, setVisitLocked } from './visits.js';
-import { openEditModal } from './edit-modal.js?v=v1.60.30';
+import { openEditModal } from './edit-modal.js?v=v1.69.7';
 import { isValidPairCount } from './form-state.js?v=v1.60.30';
 
 function erParObservasjon(obs) {
