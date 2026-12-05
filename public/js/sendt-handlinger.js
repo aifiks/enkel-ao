@@ -33,7 +33,15 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
       <div class="em-rad"><label for="gm-til">${t('sendt_actions.time_to')}</label><input id="gm-til" type="time" required></div>
     </div>
     <div id="gm-medobs-felt" hidden>
-      <p class="seksjon-info">${t('sendt_actions.medobs_info')}</p>
+      <div class="em-rad">
+        <label for="gm-medobs-modus">Hvordan?</label>
+        <select id="gm-medobs-modus">
+          <option value="add">Legg til de valgte</option>
+          <option value="remove">Fjern de valgte</option>
+          <option value="replace">Erstatt alle med de valgte</option>
+        </select>
+      </div>
+      <p id="gm-medobs-info" class="seksjon-info"></p>
       <div id="gm-medobs-liste" class="gruppe-medobs-liste"></div>
       <div class="em-rad">
         <label for="gm-medobs-sok">${t('sendt_actions.medobs_search_label')}</label>
@@ -93,11 +101,18 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
     el('utfor').textContent = tekster[handling];
     if (handling === 'medobs') {
       const valgte = medobsVelger.getSelected().length;
-      el('utfor').textContent = valgte === 1
-        ? t('sendt_actions.btn_medobs_one', { n: antall })
-        : (valgte > 1
-          ? t('sendt_actions.btn_medobs_many', { valgte, n: antall })
-          : t('sendt_actions.btn_medobs_clear', { n: antall }));
+      const modus = el('medobs-modus').value;
+      const personer = `${valgte} medobservatør${valgte === 1 ? '' : 'er'}`;
+      el('medobs-info').textContent = {
+        add: 'De valgte legges til på alle dine egne funn her. De som alt står på funnene, beholdes.',
+        remove: 'De valgte fjernes fra alle dine egne funn her. Andre medobservatører beholdes.',
+        replace: 'Listen erstatter dagens medobservatører på alle dine egne funn her.',
+      }[modus] + ' Du beholdes som observatør.';
+      el('utfor').textContent = {
+        add: `Legg til ${personer} på ${antall} funn`,
+        remove: `Fjern ${personer} fra ${antall} funn`,
+        replace: valgte ? `Sett ${personer} på ${antall} funn` : `Fjern alle medobservatører fra ${antall} funn`,
+      }[modus];
     }
     // Medobs-knappen skal ikke bare virke deaktivert — den skal være borte
     // helt til AO har bekreftet medobservatørvalgene, slik at ingen kan
@@ -105,7 +120,9 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
     // «uten automatisk masseendring» beskriver nettopp dette).
     el('utfor').hidden = handling === 'medobs' && !medobsKlar;
     el('utfor').disabled = ferdig || opptatt || antall === 0
-      || (handling === 'aktivitet' && !harAktiviteter);
+      || (handling === 'aktivitet' && !harAktiviteter)
+      || (handling === 'medobs' && el('medobs-modus').value !== 'replace'
+        && medobsVelger.getSelected().length === 0);
     el('utfor').classList.toggle('farlig', handling === 'slett');
     el('gjelder').textContent = handling === 'fjern'
       ? t('sendt_actions.applies_remove', { n: antall })
@@ -159,6 +176,7 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
     el('resultater').replaceChildren();
     medobsVelger.setSelected([]);
     el('medobs-sok').value = '';
+    el('medobs-modus').value = 'add';
     el('fra').value = '';
     el('til').value = '';
     el('avbryt').textContent = t('common.cancel');
@@ -210,6 +228,7 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
     tegnValg();
   }
 
+  el('medobs-modus').addEventListener('change', tegnValg);
   el('handling').addEventListener('change', () => {
     tegnValg();
     if (el('handling').value === 'medobs') lastMedobs();
@@ -253,10 +272,13 @@ export function initSendtHandlinger({ hentTokens, onEndring, onFjernet, erOpptat
         el('status').textContent = t('sendt_actions.medobs_missing_alias');
         return;
       }
-      endringer = { coobserver_aliases: valgte.map((person) => person.alias.trim()) };
+      const modus = el('medobs-modus').value;
+      endringer = { coobservers: { mode: modus, aliases: valgte.map((person) => person.alias.trim()) } };
       const liste = valgte.length ? valgte.map((person) => `${person.name} (${person.alias})`).join('\n')
-        : t('sendt_actions.medobs_none_clear');
-      if (!confirm(t('sendt_actions.medobs_confirm', { n: funn.length, title: el('tittel').textContent, list: liste }))) return;
+        : 'Ingen medobservatører. Dagens medobservatører fjernes, og du beholdes.';
+      const sporsmal = { add: 'Legg til disse som medobservatører', remove: 'Fjern disse som medobservatører',
+        replace: 'Erstatt medobservatørene' }[modus];
+      if (!confirm(`${sporsmal} på ${funn.length} egne funn?\n${el('tittel').textContent}\n\n${liste}\n\nDu beholdes som observatør.`)) return;
     } else if (handling === 'aktivitet') {
       if (!harAktiviteter) return;
       endringer = { activity_id: el('aktivitet').value,

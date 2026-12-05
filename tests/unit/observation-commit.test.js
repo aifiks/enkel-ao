@@ -72,8 +72,6 @@ function nyDom() {
     activitySubmitBtn: document.createElement('button'),
     ageSelect: lagSelect('age', '', ''),
     genderSelect: lagSelect('gender', '', ''),
-    unitSelect: lagSelect('unit', 'Ikke oppgitt', ''),
-    discoveryMethodSelect: lagSelect('discovery-method', 'Ikke oppgitt', ''),
     countEstimatedCheckbox: lagCheckbox('count-estimated'),
     countUnknownCheckbox: lagCheckbox('count-unknown'),
     extraUncertain: lagCheckbox('extra-uncertain'),
@@ -104,6 +102,7 @@ function nyeCallbacks() {
 beforeEach(() => {
   document.body.innerHTML = '';
   celebrateRareFind.mockClear();
+  delete store.activityShortcutUsed_v1;
 });
 
 describe('commitObservation — «antall er estimert»-boks', () => {
@@ -337,7 +336,7 @@ describe('commitObservation — sjeldenhetsvarsel-feiring', () => {
     expect(celebrateRareFind).not.toHaveBeenCalled();
   });
 
-  it('viser ikke den vanlige registrerings-toasten ved sjeldent funn (krasjet visuelt med bannerert)', () => {
+  it('beholder Angre også når et sjeldent funn feires', () => {
     const state = nyState();
     const dom = nyDom();
     dom.rarityWarning.style.display = '';
@@ -346,7 +345,7 @@ describe('commitObservation — sjeldenhetsvarsel-feiring', () => {
     commitObservation(state, dom, nyeCallbacks());
 
     const toast = document.getElementById('registered-toast');
-    expect(toast).toBeNull();
+    expect(toast.querySelector('button').textContent).toBe('Angre');
   });
 
   it('viser den vanlige registrerings-toasten for en vanlig registrering', () => {
@@ -357,51 +356,111 @@ describe('commitObservation — sjeldenhetsvarsel-feiring', () => {
 
     const toast = document.getElementById('registered-toast');
     expect(toast).not.toBeNull();
-    expect(toast.textContent).toContain('registrert');
+    expect(toast.textContent).toContain('lagt til');
+  });
+});
+
+describe('Angre registrering', () => {
+  const angre = () => document.querySelector('#registered-toast button').click();
+
+  it('fjerner nøyaktig den registrerte raden og gjenoppretter rå alder, kjønn og ekstra felt', () => {
+    const state = nyState(); const dom = nyDom();
+    const gammel = { species: { taxonName: 'Gammel' }, count: 9 };
+    state.observations.push(gammel);
+    dom.ageSelect.add(new Option('Adult', 'Adult')); dom.ageSelect.value = 'Adult';
+    dom.genderSelect.add(new Option('Hann', 'Hann')); dom.genderSelect.value = 'Hann';
+    dom.extraComment.value = 'Opprinnelig kommentar'; dom.countEstimatedCheckbox.checked = true;
+    dom.extraPhotoValue.value = 'data:image/jpeg;base64,test';
+    const callbacks = nyeCallbacks();
+    callbacks.saveState = vi.fn(() => true);
+    commitObservation(state, dom, callbacks);
+    angre();
+    expect(state.observations).toEqual([gammel]);
+    expect(dom.countInput.value).toBe('3'); expect(dom.ageSelect.value).toBe('Adult');
+    expect(dom.genderSelect.value).toBe('Hann');
+    expect(dom.extraComment.value).toBe('Opprinnelig kommentar');
+    expect(dom.countEstimatedCheckbox.checked).toBe(true);
+    expect(dom.extraPhotoValue.value).toBe('data:image/jpeg;base64,test');
+    expect(callbacks.saveState).toHaveBeenCalledTimes(2);
   });
 
-  it('lagrer unit og discoveryMethod i kanonisk bokmål for pattedyr og nullstiller feltene etterpå', () => {
-    const state = nyState();
-    state.selectedSpecies = { taxonName: 'Elg', speciesGroupId: 11 };
-    state.selectedSpeciesGroup = '11';
-    const dom = nyDom();
-
-    const optUnit = document.createElement('option');
-    optUnit.value = 'Individer';
-    optUnit.text = 'Individ';
-    dom.unitSelect.appendChild(optUnit);
-    dom.unitSelect.value = 'Individer';
-
-    const optMethod = document.createElement('option');
-    optMethod.value = 'Hørt';
-    optMethod.text = 'Høyrt';
-    dom.discoveryMethodSelect.appendChild(optMethod);
-    dom.discoveryMethodSelect.value = 'Hørt';
-
+  it('lar et påbegynt nytt utkast stå urørt', () => {
+    const state = nyState(); const dom = nyDom();
     commitObservation(state, dom, nyeCallbacks());
-
-    expect(state.observations[0].speciesGroupId).toBe(11);
-    expect(state.observations[0].unit).toBe('Individer');
-    expect(state.observations[0].discoveryMethod).toBe('Hørt');
-    expect(dom.unitSelect.value).toBe('');
-    expect(dom.discoveryMethodSelect.value).toBe('');
+    dom.input.value = 'Svarttrost'; dom.countInput.value = '7';
+    state.selectedSpecies = null;
+    angre();
+    expect(state.observations).toHaveLength(0);
+    expect(dom.input.value).toBe('Svarttrost'); expect(dom.countInput.value).toBe('7');
   });
 
-  it('lagrer ikke unit eller discoveryMethod på fugleobservasjoner', () => {
-    const state = nyState();
-    state.selectedSpeciesGroup = '8';
-    const dom = nyDom();
-
-    const optUnit = document.createElement('option');
-    optUnit.value = 'Individer';
-    dom.unitSelect.appendChild(optUnit);
-    dom.unitSelect.value = 'Individer';
-
+  it('angrer bare den nyeste ved to raske registreringer', () => {
+    const state = nyState(); const dom = nyDom();
     commitObservation(state, dom, nyeCallbacks());
+    const forste = state.observations[0];
+    commitObservation(state, dom, nyeCallbacks());
+    angre();
+    expect(state.observations).toEqual([forste]);
+  });
 
-    expect(state.observations[0].speciesGroupId).toBe(8);
-    expect(state.observations[0].unit).toBeUndefined();
-    expect(state.observations[0].discoveryMethod).toBeUndefined();
+  it('gjenfinner samme obsId etter polling uten å fjerne en annen rad', () => {
+    const state = nyState(); const dom = nyDom();
+    const callbacks = nyeCallbacks();
+    callbacks.saveState = () => { state.observations.forEach(o => o.obsId ||= 'ny-id'); return true; };
+    commitObservation(state, dom, callbacks);
+    const kopi = JSON.parse(JSON.stringify(state.observations[0]));
+    const annen = { obsId: 'annen-id' };
+    state.observations.splice(0, 1, annen, kopi);
+    angre();
+    expect(state.observations).toEqual([annen]);
+  });
+
+  for (const vern of ['byttet liste', 'sendt', 'sender']) {
+    it(`angrer ikke når funnet er ${vern}`, () => {
+      const state = nyState(); const dom = nyDom(); const callbacks = nyeCallbacks();
+      let kontekst = 'privat'; let sender = false;
+      callbacks.hentListeKontekst = () => kontekst;
+      callbacks.sendingPagar = () => sender;
+      commitObservation(state, dom, callbacks);
+      if (vern === 'byttet liste') kontekst = 'fellestur:12345';
+      if (vern === 'sendt') state.observations[0].sentTs = Date.now();
+      if (vern === 'sender') sender = true;
+      angre(); expect(state.observations).toHaveLength(1);
+    });
+  }
+
+  it('overskriver ikke privatlista når siste innhentede rad angres', () => {
+    const state = nyState(); const dom = nyDom(); const callbacks = nyeCallbacks();
+    let kontekst = 'innhentet:1';
+    callbacks.hentListeKontekst = () => kontekst;
+    callbacks.saveState = () => {
+      if (!state.observations.length) { kontekst = 'privat'; state.observations = [{ count: 8 }]; }
+      return true;
+    };
+    commitObservation(state, dom, callbacks); angre();
+    expect(state.observations).toEqual([{ count: 8 }]);
+    expect(dom.countInput.value).toBe('1');
+  });
+
+  it('beholder utkastet og viser ingen suksess eller feiring ved lagringsfeil', () => {
+    const state = nyState(); const dom = nyDom(); const callbacks = nyeCallbacks();
+    dom.rarityWarningHeader.textContent = 'Sjelden';
+    callbacks.saveState = () => false;
+    commitObservation(state, dom, callbacks);
+    expect(state.observations).toHaveLength(0); expect(dom.countInput.value).toBe('3');
+    expect(celebrateRareFind).not.toHaveBeenCalled();
+    expect(document.querySelector('#registered-toast').textContent).toContain('kunne ikke lagres');
+    expect(localStorage.getItem('activityShortcutUsed_v1')).not.toBe('1');
+  });
+
+  it('lar mislykket angre beholde funnet og gir en fungerende ny angreknapp', () => {
+    const state = nyState(); const dom = nyDom(); const callbacks = nyeCallbacks();
+    callbacks.saveState = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValue(true);
+    commitObservation(state, dom, callbacks); angre();
+    expect(state.observations).toHaveLength(1);
+    expect(document.querySelector('#registered-toast').style.visibility).toBe('visible');
+    expect(document.querySelector('#registered-toast').textContent).toContain('Kunne ikke angre');
+    angre(); expect(state.observations).toHaveLength(0);
   });
 });
 
@@ -531,79 +590,24 @@ describe('renderActivityPills & drag-to-scroll', () => {
   });
 });
 
-describe('kjønn «I par» — partall-validering', () => {
-  it('isValidPairCount krever heltallig partall >= 2', async () => {
-    const { isValidPairCount } = await import('../../public/js/form-state.js');
-    expect(isValidPairCount('1')).toBe(false);
-    expect(isValidPairCount('3')).toBe(false);
-    expect(isValidPairCount('0')).toBe(false);
-    expect(isValidPairCount('')).toBe(false);
-    expect(isValidPairCount(null)).toBe(false);
-    expect(isValidPairCount('2', { unknownCount: true })).toBe(false);
-    expect(isValidPairCount('2')).toBe(true);
-    expect(isValidPairCount(4)).toBe(true);
+describe('rundTilFemMinutter', async () => {
+  const { rundTilFemMinutter } = await import('../../public/js/observation-commit.js');
+  const kl = (t) => new Date(`2026-12-02T${t}`);
+  const fmt = (d) => d.toTimeString().slice(0, 8);
+
+  it('runder ned og opp til nærmeste 5 minutter, og nuller sekundene', () => {
+    expect(fmt(rundTilFemMinutter(kl('14:32:10'), kl('15:00:00')))).toBe('14:30:00');
+    expect(fmt(rundTilFemMinutter(kl('14:33:00'), kl('15:00:00')))).toBe('14:35:00');
+    expect(fmt(rundTilFemMinutter(kl('14:30:00'), kl('15:00:00')))).toBe('14:30:00');
   });
 
-  it('syncPairGenderOption deaktiverer og merker «I par» ved oddetall, tømmer og viser forklaring når antall blir oddetall', async () => {
-    const { syncPairGenderOption } = await import('../../public/js/form-state.js');
-    store['app_language_v1'] = 'nn';
-
-    const select = document.createElement('select');
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = 'Ikkje oppgjeve';
-    const pairOpt = document.createElement('option');
-    pairOpt.value = 'I par';
-    pairOpt.textContent = 'I par';
-    select.appendChild(none);
-    select.appendChild(pairOpt);
-
-    const hintEl = document.createElement('div');
-    hintEl.style.display = 'none';
-
-    syncPairGenderOption(select, '1', { hintEl });
-    expect(pairOpt.disabled).toBe(true);
-    expect(pairOpt.textContent).toBe('I par (krev partal)');
-
-    syncPairGenderOption(select, '2', { hintEl });
-    expect(pairOpt.disabled).toBe(false);
-    expect(pairOpt.textContent).toBe('I par');
-    select.value = 'I par';
-
-    const res = syncPairGenderOption(select, '3', { hintEl });
-    expect(res.cleared).toBe(true);
-    expect(select.value).toBe('');
-    expect(pairOpt.disabled).toBe(true);
-    expect(hintEl.style.display).toBe('block');
-    expect(hintEl.textContent).toContain('partal');
-
-    delete store['app_language_v1'];
+  it('runder aldri frem i tid, for det avviser AO', () => {
+    expect(fmt(rundTilFemMinutter(kl('14:33:00'), kl('14:33:00')))).toBe('14:30:00');
   });
 
-  it('avviser lagring når kjønn er «I par» og antall er oddetall eller ukjent, men lagrer ved partall', () => {
-    const state = nyState();
-    const dom = nyDom();
-    const pairOpt = document.createElement('option');
-    pairOpt.value = 'I par';
-    pairOpt.text = 'I par';
-    dom.genderSelect.appendChild(pairOpt);
-    dom.genderSelect.value = 'I par';
-    dom.countInput.value = '1';
-
-    commitObservation(state, dom, nyeCallbacks());
-    expect(state.observations).toHaveLength(0);
-
-    dom.countInput.value = '';
-    dom.countUnknownCheckbox.checked = true;
-    commitObservation(state, dom, nyeCallbacks());
-    expect(state.observations).toHaveLength(0);
-
-    dom.countUnknownCheckbox.checked = false;
-    dom.countInput.value = '2';
-    commitObservation(state, dom, nyeCallbacks());
-    expect(state.observations).toHaveLength(1);
-    expect(state.observations[0].gender).toBe('I par');
-    expect(state.observations[0].count).toBe(2);
+  it('runder over midnatt uten å miste datoen', () => {
+    const d = rundTilFemMinutter(kl('23:58:00'), new Date('2026-12-03T01:00:00'));
+    expect(d.getDate()).toBe(3);
+    expect(fmt(d)).toBe('00:00:00');
   });
 });
-

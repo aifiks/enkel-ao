@@ -133,7 +133,91 @@ def valider_endringer(endringer):
         if til < fra:
             raise AoEditError('Til-tid kan ikke være før fra-tid på samme dato.')
     if 'coobserver_aliases' in endringer:
-        raise AoEditError('Endring av medobservatører må foreløpig gjøres hos Artsobservasjoner.')
+        # Det gamle formatet fra før medobservatører kunne lagres. En bufret,
+        # gammel side sender det fortsatt i noen timer etter deploy — den skal
+        # få en feilmelding, ikke en «bekreftet» lagring der ingenting endret seg.
+        raise AoEditError('Siden er utdatert. Last den inn på nytt og prøv igjen.')
+    if 'coobservers' in endringer:
+        valider_medobs_endring(endringer['coobservers'])
+
+
+# ---------------------------------------------------------------------------
+# Medobservatører
+# ---------------------------------------------------------------------------
+# Hver observatør er én rad `SightingViewModel.Observers[N]` med feltene
+# `IsSelected` (checkbox-par), `IsDiscoverer` (checkbox-par, bare `false` når
+# den ikke er avhuket) og `User` (AO-bruker-ID). Radene er nummerert
+# fortløpende fra 0, og rad 0 er rapportøren. AOs eget skjema legger til en
+# person ved å klone en malrad og nummerere alle radene på nytt (`setIndexes()`
+# i rapportskjemaets inline-JS, kartlagt 03.12.2026). Vi gjør det samme.
+MEDOBS_MODI = ('add', 'remove', 'replace')
+_OBS_RE = re.compile(r'^' + re.escape(_V) + r'Observers\[(\d+)\]\.(\w+)$')
+_OBS_SUBFELT = ('IsSelected', 'IsDiscoverer', 'User')
+
+
+def valider_medobs_endring(endring, krev_ider=False):
+    """
+    `{'mode': 'add'|'remove'|'replace', 'aliases': [...], 'ids': [...]}`.
+
+    `ids` er AO-bruker-ID-ene for `aliases`, slått opp av serveren FØR funnet
+    åpnes (`bygg_save_body()` gjør ingen nettverkskall). Klienten kan ikke
+    sende dem: serveren bygger denne dicten på nytt etter oppslaget.
+    """
+    from src.ao_observers import valider_aliaser
+    if not isinstance(endring, dict) or endring.get('mode') not in MEDOBS_MODI:
+        raise AoEditError('Ugyldig endring av medobservatører.')
+    try:
+        aliaser = valider_aliaser(endring.get('aliases'))
+    except ValueError as exc:
+        raise AoEditError(str(exc)) from exc
+    if endring['mode'] != 'replace' and not aliaser:
+        raise AoEditError('Velg minst én medobservatør.')
+    if krev_ider:
+        ider = endring.get('ids')
+        if (not isinstance(ider, list) or len(ider) != len(aliaser)
+                or not all(isinstance(i, int) and not isinstance(i, bool) and i > 0
+                           for i in ider)):
+            raise AoEditError('Medobservatørene er ikke bekreftet hos AO.')
+
+
+def _medobs_rader(felt):
+    """Les observatørradene i skjemarekkefølge. Kaster ved ukjent struktur."""
+    rader = {}
+    for navn, verdi, _ in felt:
+        if not navn.startswith(_V + 'Observers['):
+            continue
+        m = _OBS_RE.match(navn)
+        if not m or m.group(2) not in _OBS_SUBFELT:
+            raise AoEditError(f'Ukjent observatørfelt i skjemaet fra AO: {navn}')
+        rader.setdefault(int(m.group(1)), []).append((m.group(2), verdi))
+    if sorted(rader) != list(range(len(rader))) or not rader:
+        raise AoEditError('Observatørradene i skjemaet fra AO er ikke slik vi forventet.')
+    ut = []
+    for i in range(len(rader)):
+        brukere = [v for s, v in rader[i] if s == 'User']
+        if len(brukere) != 1 or not str(brukere[0]).isdigit() or int(brukere[0]) < 1:
+            raise AoEditError('En observatørrad i skjemaet fra AO mangler bruker-ID.')
+        ut.append({'user': int(brukere[0]), 'felt': rader[i]})
+    return ut
+
+
+def _nye_medobs_rader(rader, endring):
+    """Bruk endringen på radene. Rad 0 (rapportøren) beholdes alltid."""
+    ider = [i for i in endring['ids'] if i != rader[0]['user']]
+    modus = endring['mode']
+    if modus == 'remove':
+        return [rader[0]] + [r for r in rader[1:] if r['user'] not in ider]
+    beholdt = rader[1:] if modus == 'add' else [r for r in rader[1:] if r['user'] in ider]
+    finnes = {r['user'] for r in rader}
+    nye = [{'user': i, 'felt': [('IsSelected', 'true'), ('IsSelected', 'false'),
+                                ('IsDiscoverer', 'false'), ('User', str(i))]}
+           for i in dict.fromkeys(ider) if i not in finnes]
+    return [rader[0]] + beholdt + nye
+
+
+def _medobs_felt(rader):
+    return [(f'{_V}Observers[{n}].{sub}', verdi)
+            for n, rad in enumerate(rader) for sub, verdi in rad['felt']]
 
 
 def _tidsrom_fra_rad(rad):
@@ -274,7 +358,18 @@ class _EditFormParser(HTMLParser):
             self._select_options = None
 
         elif tag == 'textarea' and self._textarea_name is not None:
-            self.felt.append((self._textarea_name, ''.join(self._textarea_value or []), 'felt'))
+            # AO skriver `<textarea>\n{verdi}</textarea>`. Nettleseren dropper ETT
+            # linjeskift rett etter starttaggen (HTML-standarden), HTMLParser gjør
+            # det ikke. Uten dette fikk hvert tekstfelt et linjeskift foran ved
+            # hver redigering: en tom åpen kommentar ble lagret som «\r\n» (tom
+            # «Kommentar»-rad hos AO, polarmåken 03.12.2026), og den private
+            # kommentaren vokste med ett linjeskift per lagring.
+            verdi = ''.join(self._textarea_value or [])
+            if verdi.startswith('\r\n'):
+                verdi = verdi[2:]
+            elif verdi.startswith('\n'):
+                verdi = verdi[1:]
+            self.felt.append((self._textarea_name, verdi, 'felt'))
             self._textarea_name = None
             self._textarea_value = None
 
@@ -460,6 +555,12 @@ def bygg_save_body(html, funn, endringer=None):
         overstyr[_S + 'StartTime'] = [endringer['time_from']]
         overstyr[_S + 'EndTime'] = [endringer['time_to']]
 
+    medobs_blokk = None
+    if 'coobservers' in endringer:
+        valider_medobs_endring(endringer['coobservers'], krev_ider=True)
+        medobs_blokk = _medobs_felt(_nye_medobs_rader(_medobs_rader(felt),
+                                                      endringer['coobservers']))
+
     select_verdier = dict(SELECT_DEFAULTS)
     select_verdier[_S + 'Activity'] = str(aktivitet)
     select_verdier[_S + 'Stage'] = str(alder)
@@ -469,6 +570,13 @@ def bygg_save_body(html, funn, endringer=None):
     brukt = set()
     for navn, verdi, slag in felt:
         if navn.startswith(UTELAT_PREFIKS) or navn in UTELAT_FELT:
+            continue
+
+        if medobs_blokk is not None and navn.startswith(_V + 'Observers['):
+            # Hele blokken skrives på plassen til første observatørfelt.
+            if 'medobs' not in brukt:
+                brukt.add('medobs')
+                ut.extend(medobs_blokk)
             continue
 
         if navn in overstyr:
@@ -874,9 +982,10 @@ def lagre_og_publiser(client, sighting_id, html, funn, endringer, hent_rad=None)
     Ved enhver feil publiseres funnet tilbake før unntaket slipper videre, slik at
     det aldri blir liggende usynlig for andre.
     """
+    body = None
     try:
         body = bygg_save_body(html, funn, endringer)
-        lagre(client, body)
+        svar = lagre(client, body)
 
         temp_id = temp_id_for(client, sighting_id)
         if temp_id is None:
@@ -884,7 +993,9 @@ def lagre_og_publiser(client, sighting_id, html, funn, endringer, hent_rad=None)
                 'Funnet ligger ikke i gjennomgangskøen etter lagring. '
                 'Endringen kan ha blitt avvist av AO.')
         publiser(client, [temp_id])
-    except Exception:
+    except Exception as exc:
+        if body is not None:
+            _logg_diagnose(sighting_id, f'lagring feilet ({exc})', endringer, body)
         try:
             publiser_tilbake(client, sighting_id)
         except Exception as exc:
@@ -893,8 +1004,41 @@ def lagre_og_publiser(client, sighting_id, html, funn, endringer, hent_rad=None)
                 f'tilbake etter feil: {exc}')
         raise
 
-    return {'ok': True,
-            **bekreft(client, sighting_id, funn, endringer, hent_rad=hent_rad)}
+    res = bekreft(client, sighting_id, funn, endringer, hent_rad=hent_rad)
+    if res.get('bekreftet') is False:
+        _logg_diagnose(
+            sighting_id, 'AO viser noe annet enn det som ble lagret', endringer, body,
+            ekstra=f'Save={getattr(svar, "status_code", None)} tempId={temp_id} '
+                   f' avvik={res.get("avvik")} ao={res.get("ao")}')
+    return {'ok': True, **res}
+
+
+# Felt som avgjør hva AO lagrer. Bare disse logges, ikke hele kroppen (~150 felt):
+# CSRF-token og observatørenes bruker-ID-er skal ikke i en loggfil.
+_DIAGNOSE_FELT = ('Taxon', 'Quantity', 'Activity', 'Stage', 'Gender', 'StartDate',
+                  'EndDate', 'StartTime', 'EndTime', 'SelectedSite.Id',
+                  'PublicComment.Comment', 'PrivateComment.Comment',
+                  'SelectedTempSightings')
+
+
+def _logg_diagnose(sighting_id, hva, endringer, body, ekstra=''):
+    """
+    Logg hva vi faktisk sendte til `/ReviewSighting/Save` når noe gikk galt.
+
+    Uten dette var «AO har 200, du ba om 670» umulig å etterforske i ettertid
+    (04.12.2026): loggen sa bare `bekreftet=False`. `IsEditable` tas med når den
+    ikke er `True`, fordi AO da kan overse feltet uten å si fra.
+    """
+    try:
+        sendt = [(n, v) for n, v in body
+                 if n.endswith(_DIAGNOSE_FELT)
+                 or (n.endswith('.IsEditable') and v not in ('True', 'true'))]
+        logger.warning(
+            f'[AO-EDIT-DIAGNOSE] funn {sighting_id}: {hva}. '
+            f'endringer={ {k: v for k, v in endringer.items() if k != "coobservers"} } '
+            f'sendt={sendt} {ekstra}')
+    except Exception as exc:
+        logger.warning(f'[AO-EDIT-DIAGNOSE] funn {sighting_id}: kunne ikke logge ({exc})')
 
 
 def bekreft(client, sighting_id, funn, endringer, hent_rad=None):
@@ -991,7 +1135,29 @@ def bekreft(client, sighting_id, funn, endringer, hent_rad=None):
         if str(rad.get('UniversalDate') or '')[:10] != str(funn.get('iso_date') or ''):
             avvik.append('Datoen hos AO avviker etter endring av tidsrom.')
 
+    if 'coobservers' in endringer:
+        avvik.extend(_medobs_avvik(rad, endringer['coobservers']))
+
     return {'bekreftet': not avvik, 'ao': ao, 'avvik': avvik}
+
+
+def _medobs_avvik(rad, endring):
+    """Sammenlign observatørene AO viser etter lagring med det som ble bedt om."""
+    from src.ao_observers import observere_fra_rad
+    har = {o['alias'].casefold() for o in observere_fra_rad(rad)}
+    rapportor = str(rad.get('ReporterUserAlias') or '').casefold()
+    ba_om = {a.casefold() for a in endring['aliases']} - {rapportor}
+    modus = endring['mode']
+    if not har:
+        return ['Medobservatører: AO viser ingen observatører etter lagring.']
+    if modus == 'add' and not ba_om <= har:
+        return ['Medobservatører: AO mangler ' + ', '.join(sorted(ba_om - har)) + '.']
+    if modus == 'remove' and ba_om & har:
+        return ['Medobservatører: AO har fortsatt ' + ', '.join(sorted(ba_om & har)) + '.']
+    if modus == 'replace' and har != ba_om | {rapportor}:
+        return ['Medobservatører: AO viser ' + ', '.join(sorted(har - {rapportor}) or ['ingen'])
+                + ', ba om ' + ', '.join(sorted(ba_om) or ['ingen']) + '.']
+    return []
 
 
 def funn_fra_rad(rad):

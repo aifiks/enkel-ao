@@ -7,6 +7,18 @@ export default {
   'settings.language.nb': 'Bokmål',
   'settings.language.nn': 'Nynorsk',
 
+  'registration.intro': 'Laga for rask registrering i felt: Vel stad, art og tal. Set alder og kjønn om du ønskjer.',
+  'registration.intro_shortcut': 'Trykk på ein aktivitetsknapp for å leggja observasjonen rett i lista. Du treng ikkje trykkja ✓ etterpå.',
+  'registration.intro_undo': 'Trykte du feil? Vel «Angra» i stadfestinga. Ingenting blir publisert til Artsobservasjoner før du sender inn.',
+  'registration.activity_heading': 'Registrer med aktivitet',
+  'registration.shortcut_hint': 'Eitt trykk på aktivitet legg funnet rett i lista.',
+  'registration.locked_hint': 'Vel art for å aktivera felta.',
+  'registration.activity_button': 'Registrer med aktivitet {activity}',
+  'registration.added': '{count}{art} · {activity} lagt til',
+  'registration.undone': 'Registreringa av {art} er angra.',
+  'registration.save_failed': 'Funnet kunne ikkje lagrast. Utkastet er teke vare på. Prøv igjen.',
+  'registration.undo_failed': 'Kunne ikkje angra. Funnet står framleis i lista. Prøv igjen.',
+
   'ui.toast.undo': 'Angra',
   'ui.location.time_prefix': 'kl.',
 
@@ -81,6 +93,9 @@ export default {
   'map.pin_drop_hint': 'Trykk på kartet for å plassera lokalitet',
   'map.new_site_name_label': 'Namn',
   'map.new_site_name_placeholder': 'Namn på lokalitet',
+  'stedsnavn.forslag_label': 'Namneforslag i nærleiken:',
+  'stedsnavn.bruk_navn': 'Bruk «{navn}» som namn',
+  'stedsnavn.kilde': 'Stadnamn © Kartverket',
 
   'delinger.title': 'Mine delingar',
   'delinger.heading': '🔗 Mine delingar',

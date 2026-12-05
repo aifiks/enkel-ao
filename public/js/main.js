@@ -183,6 +183,12 @@ const callbacks = {
   updateLocationStatus: (mode, text) => setLocationStatus(dom.locDot, dom.locText, mode, text),
   doRenderObservations,
   saveState,
+  hentListeKontekst: () => {
+    const innhentet = aktivInnhentetListe();
+    return innhentet ? `innhentet:${innhentet.kopiId}`
+      : hentAktivFellestur() ? `fellestur:${hentAktivFellestur().kode}` : 'privat';
+  },
+  sendingPagar: aoSendingPagar,
   lesLagretListe: lesArbeidslisteForOverforing,
   renderResults: () => renderResults(appState, dom),
   getSpeciesGroup: () => appState.selectedSpeciesGroup,
@@ -1151,6 +1157,7 @@ function setupEventListeners() {
       dom.input.dataset.pendingClear = 'false';
       appState.selectedSpecies = null;
       dom.input.classList.remove('species-selected');
+      updateSectionStates(appState, dom);
     }
 
     if (appState.searchPulseTimeout) {

@@ -435,6 +435,7 @@
               <div id="rarity-warning-body"></div>
             </div>
           </div>
+          <p id="registration-locked-hint" class="registration-hint" data-i18n="registration.locked_hint">Velg art for å aktivere feltene.</p>
           <div class="row" style="margin-top:12px;display:flex;gap:8px;">
             <div style="flex:1;">
               <label for="age" style="font-size:0.8em;color:var(--muted);" data-i18n="index.field.age">Alder</label>
@@ -478,7 +479,8 @@
           </div>
           <div id="gender-pair-hint" style="display:none;margin-top:4px;font-size:0.78em;color:#f59e0b;line-height:1.3;" role="status" aria-live="polite"></div>
           <div class="row" style="margin-top:12px;margin-bottom:4px;">
-            <label>Aktivitet</label>
+            <label data-i18n="registration.activity_heading">Registrer med aktivitet</label>
+            <p id="registration-shortcut-hint" class="registration-hint" data-i18n="registration.shortcut_hint">Ett trykk på aktivitet legger funnet rett i lista.</p>
             <div id="activity-pills" class="activity-pills"></div>
             <div class="activity-input-row section-aktivitet">
               <select id="activity" disabled></select>
@@ -604,6 +606,7 @@
         const observasjon = registrering.querySelector('.section-observasjon');
         const sendInn = document.querySelector('.section-handlinger');
         const liste = sendInn.previousElementSibling;
+        const HYSTERESE_PX = 48;
 
         function registreringHoyde() {
           // Høyden til ① Lokasjon (hvis synlig) + ② Registrer art, uten ④ Send inn.
@@ -618,8 +621,13 @@
           // I to-kolonnevisning flyttes ④ Send inn under registreringskolonnen når
           // ③ Lista di er like høy som eller høyere enn registreringsdelen.
           // Ellers (og i én-kolonnevisning) står ④ Send inn rett under ③ Lista di.
+          // Hysterese: står ④ allerede til venstre, flyttes den først tilbake når
+          // lista er tydelig kortere. Uten margin kan et rullefelt som kommer og
+          // går (og dermed radbryting i lista) få ④ til å hoppe fram og tilbake.
+          const liggerTilVenstre = sendInn.parentElement === registrering;
+          const terskel = liggerTilVenstre ? regHoyde - HYSTERESE_PX : regHoyde - 1;
           const underRegistrering =
-            bredVisning.matches && regHoyde > 0 && listeHoyde >= regHoyde - 1;
+            bredVisning.matches && regHoyde > 0 && listeHoyde >= terskel;
 
           if (underRegistrering && sendInn.parentElement === registrering) return;
           if (!underRegistrering && sendInn.previousElementSibling === liste) return;
@@ -1061,6 +1069,7 @@
         </div>
         <label for="create-site-name" style="font-size:0.85em;color:var(--muted);" data-i18n="index.create_site.name_label">Lokalitetsnavn</label>
         <input type="text" id="create-site-name" style="width:100%;padding:8px;margin:4px 0 12px 0;border:1px solid var(--border);border-radius:6px;font-size:16px;background:var(--card-bg);color:var(--text);box-sizing:border-box;" />
+        <div id="create-site-name-forslag" hidden style="margin:-6px 0 12px;"></div>
         <label for="create-site-accuracy" style="font-size:0.85em;color:var(--muted);" data-i18n="index.create_site.accuracy_label">Nøyaktighet</label>
         <select id="create-site-accuracy" style="width:100%;padding:8px;margin:4px 0 16px 0;border:1px solid var(--border);border-radius:6px;font-size:16px;background:var(--card-bg);color:var(--text);">
           <option value="25">25 m</option>

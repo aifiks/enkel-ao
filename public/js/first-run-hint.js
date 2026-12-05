@@ -93,6 +93,16 @@ function showHint() {
   body.className = 'coachmark-body';
   body.textContent = t('first_run.body');
 
+  const shortcut = document.createElement('p');
+  shortcut.className = 'coachmark-body';
+  const shortcutText = document.createElement('strong');
+  shortcutText.textContent = t('registration.intro_shortcut');
+  shortcut.appendChild(shortcutText);
+
+  const undoHint = document.createElement('p');
+  undoHint.className = 'coachmark-body';
+  undoHint.textContent = t('registration.intro_undo');
+
   const more = document.createElement('p');
   more.className = 'coachmark-body';
   more.style.marginTop = '6px';
@@ -109,6 +119,8 @@ function showHint() {
 
   bubble.appendChild(title);
   bubble.appendChild(body);
+  bubble.appendChild(shortcut);
+  bubble.appendChild(undoHint);
   bubble.appendChild(more);
   bubble.appendChild(button);
 

@@ -461,6 +461,16 @@
             <textarea id="em-kommentar" rows="2"></textarea>
           </div>
 
+          <div class="em-rad">
+            <span class="em-etikett">Medobservatører</span>
+            <div id="em-medobs-liste" class="gruppe-medobs-liste"></div>
+            <label for="em-medobs-sok">Søk etter en observatør hos AO</label>
+            <div class="gruppe-medobs-sok">
+              <input id="em-medobs-sok" type="text" placeholder="Navn eller AO-alias" autocomplete="off">
+              <button id="em-medobs-legg-til" type="button" class="btn-liten">Legg til</button>
+            </div>
+          </div>
+
           <p class="em-fast" id="em-fast"></p>
         </div>
 
@@ -576,6 +586,7 @@
       import { loggInnMedLagretLegitimasjon, loadActivities } from '/js/api.js?v=v1.69.7';
       import { sokArter } from '/js/species-search.js?v=v1.69.7';
       import { initSendtHandlinger } from '/js/sendt-handlinger.js?v=v1.69.7';
+      import { initCoObserverPicker } from '/js/coobserver-picker.js';
 
       const MND = ['januar', 'februar', 'mars', 'april', 'mai', 'juni',
         'juli', 'august', 'september', 'oktober', 'november', 'desember'];
@@ -1149,6 +1160,17 @@
       const emKjonnParHint = document.getElementById('em-kjonn-par-hint');
       const emKommentar = document.getElementById('em-kommentar');
       const emFast = document.getElementById('em-fast');
+      // Medobservatører: dagens liste forhåndsvelges. Endres den, sendes hele
+      // den nye lista som «erstatt» — det du ser i vinduet er det som lagres.
+      const emMedobs = initCoObserverPicker({
+        container: document.getElementById('em-medobs-liste'),
+        newNameInput: document.getElementById('em-medobs-sok'),
+        addBtn: document.getElementById('em-medobs-legg-til'),
+      });
+      const emMedobsSok = document.getElementById('em-medobs-sok');
+      const aliasNokkel = (liste) => liste
+        .map((p) => (p && typeof p === 'object' ? p.alias : '').trim().toLowerCase())
+        .sort().join('|');
 
       function fyllAlderOgKjonnValg() {
         const prevAlder = emAlder.value;
@@ -1486,8 +1508,11 @@
           opprinneligArt: f0.taxon_id, opprinneligArtNavn: funn.taxonName,
           opprinneligAlder: f0.age_navn || '', opprinneligKjonn: f0.gender_navn || '',
           opprinneligKommentar: f0.comment || '',
+          opprinneligMedobs: aliasNokkel(res.coobservers || []),
           nyArt: null,
         };
+        emMedobs.setSelected(res.coobservers || []);
+        emMedobsSok.value = '';
         visValgtArt();
 
         emAntall.value = f0.quantity || '';
@@ -1588,8 +1613,26 @@
         if (emKjonnRort) endringer.gender_navn = emKjonn.value;
         // Fri tekst — samme mønster som antall: verdi-sammenligning holder,
         // ingen lookup-ambiguitet som for alder/kjønn.
-        const kommentar = emKommentar.value.trim();
-        if (kommentar !== (emOkt.opprinneligKommentar || '')) endringer.comment = kommentar;
+        // Begge sider normaliseres likt: AO kan ha lagret kommentaren med
+        // linjeskift foran (\r\n), mens tekstfeltet gir \n og vi trimmer. Uten
+        // dette ble en urørt kommentar sendt med som «endret» ved hver lagring.
+        const normKommentar = (s) => String(s || '').replace(/\r\n?/g, '\n').trim();
+        const kommentar = normKommentar(emKommentar.value);
+        if (kommentar !== normKommentar(emOkt.opprinneligKommentar)) endringer.comment = kommentar;
+        if (emMedobsSok.value.trim()) {
+          emSettStatus('Velg et treff i AO-søket eller trykk «Legg til» før du lagrer.', 'feil');
+          emMedobsSok.focus();
+          return;
+        }
+        const medobs = emMedobs.getSelected();
+        if (aliasNokkel(medobs) !== emOkt.opprinneligMedobs) {
+          // Navn alene kan tilhøre flere AO-kontoer. Bare alias sendes.
+          if (medobs.some((p) => typeof p !== 'object' || !p.alias?.trim())) {
+            emSettStatus('Alle medobservatører må ha et AO-alias. Finn dem via AO-søket.', 'feil');
+            return;
+          }
+          endringer.coobservers = { mode: 'replace', aliases: medobs.map((p) => p.alias.trim()) };
+        }
 
         emLagre.disabled = true;
         emAvbryt.disabled = true;
@@ -1654,6 +1697,10 @@
           if (endringer.taxon_id && emOkt.nyArt) deler.push(emOkt.nyArt.visningsnavn || emOkt.nyArt.navn);
           if (ao.Quantity) deler.push(tr('sendt.em_individuals', { n: ao.Quantity }));
           if (ao.ActivityName) deler.push(String(ao.ActivityName).toLowerCase());
+          if (endringer.coobservers) {
+            const n = endringer.coobservers.aliases.length;
+            deler.push(n ? `${n} medobservatør${n === 1 ? '' : 'er'}` : 'ingen medobservatører');
+          }
           emBekreftet.className = 'em-bekreftet';
           emBekreftet.textContent = tr('sendt.em_confirmed', { details: deler.join(', ') });
         } else if (res.bekreftet === false) {

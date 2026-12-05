@@ -56,7 +56,7 @@ logging.getLogger('httpx').setLevel(logging.WARNING)
 logging.getLogger('httpcore').setLevel(logging.WARNING)
 logger = logging.getLogger('fugleobs')
 
-from src.api_handlers import handle_species_search, handle_reverse_geocoding, handle_ao_sites_search, login_to_ao, mask_token
+from src.api_handlers import handle_species_search, handle_reverse_geocoding, handle_stedsnavn_naer, handle_ao_sites_search, login_to_ao, mask_token
 from src.html_templates import (generate_stats_page, generate_error_page,
                                 generate_feedback_admin_page, generate_share_page,
                                 generate_share_missing_page)
@@ -82,7 +82,7 @@ from src.ao_species_stats import hent_mine_artstall, hent_mine_arter
 from src.ao_projects import hent_prosjekter
 from src import ao_edit
 from src.ao_coobserver import fjern_meg
-from src.ao_observers import observer_setup
+from src.ao_observers import observer_setup, observere_fra_rad, slaa_opp_alias, valider_aliaser
 from src.ao_delete import slett_funn, er_rapportor, gjelder_gruppe
 from src import arbeidsliste_store
 from src.arbeidsliste_auth import hent_ao_konto
@@ -1553,7 +1553,11 @@ class Handler(SimpleHTTPRequestHandler):
                                 status=200)
                 return
 
-            self._send_json({'ok': True, 'funn': ao_edit.funn_fra_rad(rad)}, status=200)
+            rapportor = str(rad.get('ReporterUserAlias') or '').casefold()
+            self._send_json({'ok': True, 'funn': ao_edit.funn_fra_rad(rad),
+                             'coobservers': [o for o in observere_fra_rad(rad)
+                                             if o['alias'].casefold() != rapportor]},
+                            status=200)
         except ao_edit.AoSessionExpired:
             self._send_json({'ok': False, 'needsLogin': True,
                              'error': 'Sesjonen mot Artsobservasjoner er utløpt.'},
@@ -1653,6 +1657,21 @@ class Handler(SimpleHTTPRequestHandler):
                                   'Artsobservasjoner. Publiser dem først — ellers kan '
                                   'redigering her påvirke dem.')}, status=200)
                     return
+
+                if 'coobservers' in endringer:
+                    # Bruker-ID-ene slås opp HER, før funnet åpnes: bygg_save_body()
+                    # gjør ingen nettverkskall. Dicten bygges på nytt, så klienten
+                    # aldri kan sende egne ID-er.
+                    ao_edit.valider_medobs_endring(endringer['coobservers'])
+                    aliaser = valider_aliaser(endringer['coobservers']['aliases'])
+                    rapportor = str(rad.get('ReporterUserAlias') or '').casefold()
+                    treff = [slaa_opp_alias(client, a) for a in aliaser
+                             if a.casefold() != rapportor]
+                    endringer['coobservers'] = {
+                        'mode': endringer['coobservers']['mode'],
+                        'aliases': [t['alias'] for t in treff],
+                        'ids': [t['id'] for t in treff],
+                    }
 
                 res = ao_edit.rediger_atomisk(
                     client, sighting_id, funn, endringer,
@@ -2217,6 +2236,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._handle_species_api(parsed)
             elif parsed.path == '/api/reverse':
                 self._handle_reverse_api(parsed)
+            elif parsed.path == '/api/stedsnavn':
+                self._handle_stedsnavn_api(parsed)
             elif parsed.path == '/api/ao-sites':
                 self._handle_ao_sites_api(parsed)
             elif parsed.path == '/api/ao-private-sites':
@@ -2383,6 +2404,21 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({'error': str(e)}, status=400)
         except Exception as e:
             self._send_json({'error': 'Feil ved henting av stedsnavn.'}, status=500)
+
+    def _handle_stedsnavn_api(self, parsed):
+        """Nærmeste stedsnavn fra Kartverket (navneforslag til ny lokalitet)."""
+        params = parse_qs(parsed.query)
+        lat = params.get('lat', [''])[0].strip()
+        lon = params.get('lon', [''])[0].strip()
+        try:
+            navn = handle_stedsnavn_naer(lat, lon)
+        except ValueError as e:
+            self._send_json({'error': str(e)}, status=400)
+            return
+        except Exception as e:
+            logger.error(f'Feil ved stedsnavn-oppslag: {e}')
+            navn = []
+        self._send_json({'navn': navn})
     
     def _handle_ao_sites_api(self, parsed):
         """Håndter AO-lokaliteter API."""
