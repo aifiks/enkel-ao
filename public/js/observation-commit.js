@@ -480,13 +480,11 @@ export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackP
     const short = (p.short || '').trim();
     const display = short || translatedLabel;
 
-    const pill = document.createElement('button');
-    pill.type = 'button';
+    const pill = document.createElement('div');
     pill.className = 'activity-pill';
     pill.textContent = display;
     if (display !== translatedLabel) pill.title = translatedLabel; // fullt navn ved forkortelse
-    pill.setAttribute('aria-label', t('registration.activity_button', { activity: translatedLabel }));
-    pill.disabled = dom.activitySelect?.disabled ?? true;
+    pill.role = 'button';
     pill.addEventListener('click', () => {
       // Ignorer klikk dersom brukeren dro linjen for å scrolle
       if (dom.activityPillsEl.dataset.isDragging === 'true') {

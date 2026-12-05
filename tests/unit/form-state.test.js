@@ -26,36 +26,27 @@ beforeEach(() => {
 });
 
 describe('progressiv registrering', () => {
-  it('beholder alder og kjønn synlige, men sperrer dem og snarveiene frem til artsvalg', () => {
+  it('beholder alder og kjønn synlige, men sperrer dem og aktivitetsfeltet frem til artsvalg', () => {
     const dom = skjema();
     const state = { observations: [], selectedSpecies: null };
     updateSectionStates(state, dom);
     expect(dom.ageSelect.disabled).toBe(true);
     expect(dom.genderSelect.disabled).toBe(true);
-    expect(dom.activityPillsEl.firstElementChild.disabled).toBe(true);
+    expect(dom.activitySelect.disabled).toBe(true);
     expect(document.getElementById('registration-locked-hint').hidden).toBe(false);
 
     state.selectedSpecies = { taxonName: 'Tjeld' };
     updateSectionStates(state, dom);
     expect(dom.ageSelect.disabled).toBe(false);
     expect(dom.genderSelect.disabled).toBe(false);
-    expect(dom.activityPillsEl.firstElementChild.disabled).toBe(false);
+    expect(dom.activitySelect.disabled).toBe(false);
     expect(document.getElementById('registration-locked-hint').hidden).toBe(true);
 
     dom.countInput.value = '0';
     updateSectionStates(state, dom);
-    expect(dom.activityPillsEl.firstElementChild.disabled).toBe(true);
+    expect(dom.activitySelect.disabled).toBe(true);
     state.selectedSpecies = null;
     updateSectionStates(state, dom);
     expect(dom.ageSelect.disabled).toBe(true);
-  });
-
-  it('viser ikke snarveihjelpen på nytt etter at en brukt liste er tømt', () => {
-    const dom = skjema();
-    const state = { observations: [{}], selectedSpecies: null };
-    updateSectionStates(state, dom);
-    state.observations = [];
-    updateSectionStates(state, dom);
-    expect(document.getElementById('registration-shortcut-hint').hidden).toBe(true);
   });
 });

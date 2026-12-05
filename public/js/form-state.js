@@ -65,15 +65,6 @@ export function updateSectionStates(state, dom) {
       : state.selectedSpecies ? 'ready' : 'species';
     const lockedHint = dom.sectionObservasjon.querySelector('#registration-locked-hint');
     if (lockedHint) lockedHint.hidden = !hasLocation || !!state.selectedSpecies;
-    const shortcutHint = dom.sectionObservasjon.querySelector('#registration-shortcut-hint');
-    if (shortcutHint) {
-      let used = state.observations.length > 0;
-      try {
-        used ||= localStorage.getItem('activityShortcutUsed_v1') === '1';
-        if (used) localStorage.setItem('activityShortcutUsed_v1', '1');
-      } catch { /* Veiledningen virker også når nettleserlagring er sperret. */ }
-      shortcutHint.hidden = used;
-    }
     dom.input.disabled = !hasLocation;
     // Selvforklarende låst tilstand: feltet forteller hva som mangler.
     const readyPlaceholder = state.searchPlaceholder
@@ -96,9 +87,6 @@ export function updateSectionStates(state, dom) {
     }
   }
   const hasCount = hasLocation && !!state.selectedSpecies && countOk;
-  dom.activityPillsEl?.querySelectorAll('button.activity-pill').forEach((pill) => {
-    pill.disabled = !hasCount;
-  });
   if (dom.sectionAktivitet) {
     dom.sectionAktivitet.classList.toggle('dimmed', !hasCount);
     const wasDisabled = dom.activitySelect.disabled;
