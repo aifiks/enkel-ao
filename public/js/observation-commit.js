@@ -11,6 +11,7 @@ import { celebrateRareFind } from './celebrate.js';
 import { lagretProsjekt } from './project-picker.js?v=v1.69.7';
 import { isValidPairCount } from './form-state.js?v=v1.69.7';
 import { initPillSortering } from './pill-sortering.js';
+import { initRullehint, oppdaterRullehint } from './pill-rullehint.js';
 
 /**
  * Rund et tidspunkt til nærmeste 5 minutter (sekunder nulles). Ville det
@@ -478,8 +479,10 @@ export function setupPillsDragToScroll(el) {
 export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackPills = null) {
   if (!dom.activityPillsEl) return;
   setupPillsDragToScroll(dom.activityPillsEl);
+  initRullehint(dom.activityPillsEl);
   initPillSortering(dom.activityPillsEl, {
     onSave: (pills) => saveActivityPills(pills, speciesGroup),
+    onOrderChanged: () => oppdaterRullehint(dom.activityPillsEl),
   });
   dom.activityPillsEl.dataset.reordering = 'false';
   dom.activityPillsEl.classList.remove('is-reordering');
@@ -521,4 +524,6 @@ export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackP
     });
     dom.activityPillsEl.appendChild(pill);
   });
+  // Antall og lengde på pills endrer seg uten at selve raden endrer størrelse.
+  oppdaterRullehint(dom.activityPillsEl);
 }
