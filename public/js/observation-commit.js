@@ -2,7 +2,7 @@
  * Observasjons-modul for validering, lagring og aktivitets-pills
  */
 
-import { defaultCoObservers, loadActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName, loadRoundTime5 } from './storage.js?v=v1.69.7';
+import { defaultCoObservers, loadActivityPills, saveActivityPills, speciesDisplayName, activityDisplayName, activityBokmalName, genderBokmalName, unitBokmalName, discoveryMethodBokmalName, loadRoundTime5 } from './storage.js?v=v1.69.7';
 import { showToast } from './ui.js';
 import { t } from './i18n.js?v=v1.69.7';
 import { toLocalISOString } from './utils.js';
@@ -10,6 +10,7 @@ import { resolveVisitIdForNewObservation, getVisitTimeSpan, isVisitLocked, visit
 import { celebrateRareFind } from './celebrate.js';
 import { lagretProsjekt } from './project-picker.js?v=v1.69.7';
 import { isValidPairCount } from './form-state.js?v=v1.69.7';
+import { initPillSortering } from './pill-sortering.js';
 
 /**
  * Rund et tidspunkt til nærmeste 5 minutter (sekunder nulles). Ville det
@@ -429,7 +430,7 @@ export function setupPillsDragToScroll(el) {
 
   // Klikk og dra med musa (drag-to-scroll)
   el.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || el.dataset.reordering === 'true') return;
     isDown = true;
     hasDragged = false;
     el.dataset.isDragging = 'false';
@@ -440,6 +441,11 @@ export function setupPillsDragToScroll(el) {
 
   window.addEventListener('mousemove', (e) => {
     if (!isDown) return;
+    if (el.dataset.reordering === 'true') {
+      isDown = false;
+      el.classList.remove('is-dragging-scroll');
+      return;
+    }
     const x = e.pageX - el.offsetLeft;
     const walk = x - startX;
     if (Math.abs(walk) > 5) {
@@ -472,6 +478,11 @@ export function setupPillsDragToScroll(el) {
 export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackPills = null) {
   if (!dom.activityPillsEl) return;
   setupPillsDragToScroll(dom.activityPillsEl);
+  initPillSortering(dom.activityPillsEl, {
+    onSave: (pills) => saveActivityPills(pills, speciesGroup),
+  });
+  dom.activityPillsEl.dataset.reordering = 'false';
+  dom.activityPillsEl.classList.remove('is-reordering');
   dom.activityPillsEl.innerHTML = '';
 
   getActivePills(speciesGroup, fallbackPills).forEach(p => {
@@ -482,12 +493,15 @@ export function renderActivityPills(dom, commitFn, speciesGroup = '8', fallbackP
 
     const pill = document.createElement('div');
     pill.className = 'activity-pill';
+    pill.dataset.pillLabel = label ?? '';
+    pill.dataset.pillValue = p.value ?? '';
+    if (short) pill.dataset.pillShort = short;
     pill.textContent = display;
     if (display !== translatedLabel) pill.title = translatedLabel; // fullt navn ved forkortelse
     pill.role = 'button';
     pill.addEventListener('click', () => {
-      // Ignorer klikk dersom brukeren dro linjen for å scrolle
-      if (dom.activityPillsEl.dataset.isDragging === 'true') {
+      // Ignorer klikk dersom brukeren dro linjen for å scrolle eller er i omsorteringsmodus
+      if (dom.activityPillsEl.dataset.isDragging === 'true' || dom.activityPillsEl.dataset.reordering === 'true') {
         return;
       }
       if (dom.activitySelect) {
