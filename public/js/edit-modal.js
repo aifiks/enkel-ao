@@ -17,6 +17,12 @@ import { initAutocomplete } from './autocomplete.js?v=v1.69.7';
 import { isOfflineMode, getAllOfflineLocations, fetchLocationsWithNetworkMode } from './offline-db.js?v=v1.69.7';
 import { t, applyTranslations } from './i18n.js?v=v1.69.7';
 import { isValidPairCount, syncPairGenderOption } from './form-state.js?v=v1.69.7';
+import {
+  getPlaceKey,
+  getObservationPlaceKey,
+  getObservationVisitKey,
+  resolveVisitIdForNewObservation,
+} from './visits.js';
 
 let els = null;
 let photoPicker = null;
@@ -850,6 +856,8 @@ export function openEditModal(observations, index, onSaved, draft = null) {
   populateGroupSelects(obsForSelects);
 
   els.modal.style.display = 'flex';
+  const dialog = els.modal.firstElementChild;
+  if (dialog) dialog.scrollTop = 0;
 }
 
 function handleSubmit(e) {
@@ -873,36 +881,25 @@ function handleSubmit(e) {
     return;
   }
 
-  // Fanget ved registrering (observation-commit.js) — gjelder kun den opprinnelige
-  // art+lokalitet+dato-kombinasjonen. Endres noen av dem her, kan ikke det gamle
-  // AO-svaret lenger stoles på, og merket ville ellers misvisende bli hengende igjen.
-  const gammelArt = obs.species && obs.species.taxonName;
-  const gammelTaxonId = obs.species && (obs.species.taxonId ?? obs.species.id);
-  const gammeltSted = obs.placeName;
-  const gammelPlaceId = obs.placeId ?? null;
-  const gammelDato = (obs.timestamp || '').slice(0, 10);
-
-  obs.species = { ...selectedSpecies };
-  const nyTaxonId = obs.species.taxonId ?? obs.species.id;
-
   const rawCount = els.count.value.trim();
+  let nyCount;
   if (!rawCount) {
     if (!loadAllowUnknownCount()) {
       alert(t('obs.count_required'));
       return;
     }
-    obs.count = null;
+    nyCount = null;
   } else {
     const parsedCount = parseInt(rawCount, 10);
     if (isNaN(parsedCount) || parsedCount <= 0) {
       alert(t('obs.count_positive'));
       return;
     }
-    obs.count = parsedCount;
+    nyCount = parsedCount;
   }
 
   const nextGender = els.gender.value ? genderBokmalName(els.gender.value) : '';
-  if (nextGender === 'I par' && !isValidPairCount(obs.count)) {
+  if (nextGender === 'I par' && !isValidPairCount(nyCount)) {
     if (els.genderPairHint) {
       els.genderPairHint.textContent = t('index.gender.pair_requires_even_hint');
       els.genderPairHint.style.display = 'block';
@@ -910,6 +907,38 @@ function handleSubmit(e) {
     alert(t('observations.pair_requires_even'));
     return;
   }
+
+  const nyTimestamp = updateDateTimeInIso(obs.timestamp, els.date.value, els.timeFrom.value);
+  const nyTilKlokkeslett = els.timeTo.value
+    ? updateDateTimeInIso(obs.tilKlokkeslett || obs.timestamp, els.date.value, els.timeTo.value)
+    : null;
+
+  // AO underkjenner tidspunkt frem i tid — samme regel som ved registrering
+  // (observation-commit.js). Uten denne kunne redigering smugle inn en
+  // observasjon AO importerer, men aldri publiserer.
+  const naa = new Date();
+  if (new Date(nyTimestamp) > naa) {
+    alert(t('obs.time_from_future'));
+    return;
+  }
+  if (nyTilKlokkeslett && new Date(nyTilKlokkeslett) > naa) {
+    alert(t('obs.time_to_future'));
+    return;
+  }
+
+  // Fanget ved registrering (observation-commit.js) — gjelder kun den opprinnelige
+  // art+lokalitet+dato-kombinasjonen. Endres noen av dem her, kan ikke det gamle
+  // AO-svaret lenger stoles på, og merket ville ellers misvisende bli hengende igjen.
+  const gammelArt = obs.species && obs.species.taxonName;
+  const gammelTaxonId = obs.species && (obs.species.taxonId ?? obs.species.id);
+  const gammeltSted = obs.placeName;
+  const gammelPlaceId = obs.placeId ?? null;
+  const gammelPlaceKey = getPlaceKey(gammeltSted, gammelPlaceId);
+  const gammelDato = (obs.timestamp || '').slice(0, 10);
+
+  obs.species = { ...selectedSpecies };
+  const nyTaxonId = obs.species.taxonId ?? obs.species.id;
+  obs.count = nyCount;
 
   const actOpt = els.activity.options[els.activity.selectedIndex];
   obs.activity = (actOpt && actOpt.value !== '')
@@ -934,22 +963,21 @@ function handleSubmit(e) {
     delete obs.placeId;
   }
 
-  const nyTimestamp = updateDateTimeInIso(obs.timestamp, els.date.value, els.timeFrom.value);
-  const nyTilKlokkeslett = els.timeTo.value
-    ? updateDateTimeInIso(obs.tilKlokkeslett || obs.timestamp, els.date.value, els.timeTo.value)
-    : null;
-
-  // AO underkjenner tidspunkt frem i tid — samme regel som ved registrering
-  // (observation-commit.js). Uten denne kunne redigering smugle inn en
-  // observasjon AO importerer, men aldri publiserer.
-  const naa = new Date();
-  if (new Date(nyTimestamp) > naa) {
-    alert(t('obs.time_from_future'));
-    return;
-  }
-  if (nyTilKlokkeslett && new Date(nyTilKlokkeslett) > naa) {
-    alert(t('obs.time_to_future'));
-    return;
+  const nyPlaceId = obs.placeId ?? null;
+  const nyPlaceKey = getPlaceKey(obs.placeName, nyPlaceId);
+  const gammelVisitKey = getObservationVisitKey(obs);
+  const andreObs = currentObservations.filter((_, i) => i !== currentIdx);
+  const harAnnenLokalitetISammeBesok = andreObs.some(
+    (o) => getObservationVisitKey(o) === gammelVisitKey && getObservationPlaceKey(o) !== nyPlaceKey,
+  );
+  if (nyPlaceKey !== gammelPlaceKey || harAnnenLokalitetISammeBesok) {
+    // Observasjonslista grupperer på visitId. Når en enkelt observasjon flyttes
+    // til en annen lokalitet (eller allerede står i et besøk for en annen
+    // lokalitet) må den knyttes til et åpent besøk på ny lokalitet (eller et
+    // nytt besøk der), ellers blir den liggende under gammel lokalitet.
+    const tidspunkt = new Date(nyTimestamp);
+    obs.visitId = resolveVisitIdForNewObservation(andreObs, obs.placeName, nyPlaceId, tidspunkt);
+    obs.visitLocked = false;
   }
 
   obs.timestamp = nyTimestamp;
