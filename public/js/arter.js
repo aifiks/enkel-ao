@@ -14,7 +14,7 @@ import {
   loadSpeciesGroupsIndex,
   loadSpeciesGroupLists,
   hasActiveAoLogin,
-} from './api.js?v=v1.69.7';
+} from './api.js?v=v1.73.1';
 import {
   loadObservations,
   saveObservations,
@@ -31,56 +31,56 @@ import {
   loadAllowEstimatedCount,
   leggTilMedobservatorer,
   isNynorsk,
-} from './storage.js?v=v1.69.7';
+} from './storage.js?v=v1.73.1';
 import {
   setStatus,
   setLocationStatus,
   showToast,
   showOfflineNotAvailableDialog,
   MODE_SPLASH_DURATION_MS,
-} from './ui.js?v=v1.69.7';
-import { t, applyTranslations } from './i18n.js?v=v1.69.7';
+} from './ui.js?v=v1.73.1';
+import { t, applyTranslations } from './i18n.js?v=v1.73.1';
 import {
   DEFAULT_MAP_CENTER,
   setAoSiteSuggestions,
   openMapPage,
   updateCreateSiteBtnVisibility,
   initCreateSite,
-} from './location.js?v=v1.69.7';
-import { renderObservations } from './observations.js?v=v1.69.7';
+} from './location.js?v=v1.73.1';
+import { renderObservations } from './observations.js?v=v1.73.1';
 import { samleFunnPerLokalitet } from './funn-kart.js';
 import { getVisitTimeSpan, isVisitLocked, visitExists, findOpenVisitId } from './visits.js';
-import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.69.7';
-import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.69.7';
-import { updateSectionStates, pulseSearchFieldAndFocus } from './form-state.js?v=v1.69.7';
+import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.73.1';
+import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.73.1';
+import { updateSectionStates, pulseSearchFieldAndFocus } from './form-state.js?v=v1.73.1';
 import {
   fetchResults,
   renderResults,
   chooseItem,
   updateSubtaxaCheckboxState,
-} from './species-search.js?v=v1.69.7';
-import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.69.7';
+} from './species-search.js?v=v1.73.1';
+import { commitObservation, renderActivityPills } from './observation-commit.js?v=v1.73.1';
 import {
   handleCopyAndOpen,
   handleClear,
   handleDirectSend,
   oppdaterAoKoHint,
   aoSendingPagar,
-} from './export-operations.js?v=v1.69.7';
+} from './export-operations.js?v=v1.73.1';
 import { openShareDialog } from './share.js';
-import { initAutocomplete } from './autocomplete.js?v=v1.69.7';
-import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.69.7';
+import { initAutocomplete } from './autocomplete.js?v=v1.73.1';
+import { initArbeidslisteOverforing } from './arbeidsliste-overforing.js?v=v1.73.1';
 import {
   getNetworkMode,
   cycleNetworkMode,
   isOfflineMode,
   syncNetworkModeToServiceWorker,
   getAllOfflineLocations,
-} from './offline-db.js?v=v1.69.7';
-import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.69.7';
+} from './offline-db.js?v=v1.73.1';
+import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.73.1';
 import { checkRarity } from './rarity.js';
-import { fyllArtsgruppeSkjema, artsgruppeVisningsnavn } from './gruppe-skjema.js?v=v1.69.7';
-import { initArtsgruppeVelger, urlForArtsgruppe } from './species-group-nav.js?v=v1.69.7';
+import { fyllArtsgruppeSkjema, artsgruppeVisningsnavn } from './gruppe-skjema.js?v=v1.73.1';
+import { initArtsgruppeVelger, urlForArtsgruppe } from './species-group-nav.js?v=v1.73.1';
 
 // ============================================================
 // Tilstand

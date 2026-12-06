@@ -9,7 +9,7 @@
  * Se docs/deling-av-observasjoner-plan.md.
  */
 
-import { t } from './i18n.js?v=v1.69.7';
+import { t } from './i18n.js?v=v1.73.1';
 
 const NAME_KEY = 'shareDisplayName_v1';
 const SHARES_KEY = 'myShares_v1';
