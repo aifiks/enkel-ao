@@ -18,8 +18,8 @@ import {
   unitBokmalName,
   discoveryMethodDisplayName,
   discoveryMethodBokmalName,
-} from './storage.js?v=v1.73.1';
-import { t } from './i18n.js?v=v1.73.1';
+} from './storage.js?v=v1.74.0';
+import { t } from './i18n.js?v=v1.74.0';
 
 function settSynlighet(el, synlig, displayMode = '') {
   if (!el) return;
