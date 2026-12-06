@@ -6,7 +6,7 @@ import { defaultCoObservers, loadMedobs, speciesDisplayName, activityDisplayName
 import { showToast } from './ui.js';
 import { t } from './i18n.js?v=v1.69.7';
 import { toLocalISOString } from './utils.js';
-import { getObservationVisitKey, setVisitLocked, reparerBlandedeBesok } from './visits.js';
+import { getObservationVisitKey, setVisitLocked } from './visits.js';
 import { openEditModal } from './edit-modal.js?v=v1.69.7';
 import { isValidPairCount } from './form-state.js?v=v1.60.30';
 
@@ -32,11 +32,6 @@ export function renderObservations(observations, obsListEl, buttons, saveState) 
     if (buttons && buttons.obsListToolbar) buttons.obsListToolbar.style.display = 'none';
     if (buttons && buttons.showAllOnMapBtn) buttons.showAllOnMapBtn.disabled = true;
     return;
-  }
-
-  // Sikre at observasjoner med ulik lokalitet aldri blir stående i samme besøk.
-  if (reparerBlandedeBesok(observations) && typeof saveState === 'function') {
-    saveState();
   }
 
   // Grupper observasjoner etter besøk. Eldre observasjoner uten visitId
