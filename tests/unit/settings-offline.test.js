@@ -31,4 +31,9 @@ describe('Offline mode protection for force-update-btn in footer', () => {
     expect(forceUpdateJs).toContain('if (isAppOffline())');
     expect(forceUpdateJs).toContain('openOfflineUpdateModal()');
   });
+
+  it('har tidsavbrudd rundt SW-avregistrering og cache-rydding så oppdatering ikke henger', () => {
+    expect(forceUpdateJs).toContain('RYDDING_MAKS_MS');
+    expect(forceUpdateJs).toContain('Promise.race');
+  });
 });

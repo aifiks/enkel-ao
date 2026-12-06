@@ -247,12 +247,23 @@ export function initForceUpdate(forceUpdateBtn = document.getElementById('force-
     forceUpdateBtn.textContent = t('settings.update.fetching');
     setUpdateProgressText(t('settings.update.clearing_cache'));
 
+    // I enkelte nettlesere (bl.a. Firefox med aktiv/ventende SW eller låst Cache Storage)
+    // kan getRegistrations()/unregister()/caches henge uten å svare. Tidsavbrudd sikrer
+    // at vi alltid går videre til fersk omlasting.
+    const RYDDING_MAKS_MS = 2500;
     try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.unregister()));
+      const ryddeTasks = [clearAppCachesPreservingMapTiles().catch(() => {})];
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        ryddeTasks.push(
+          navigator.serviceWorker.getRegistrations()
+            .then((regs) => Promise.allSettled(regs.map((r) => r.unregister())))
+            .catch(() => {}),
+        );
       }
-      await clearAppCachesPreservingMapTiles();
+      await Promise.race([
+        Promise.allSettled(ryddeTasks),
+        new Promise((resolve) => setTimeout(resolve, RYDDING_MAKS_MS)),
+      ]);
     } catch (_) {
       // Fortsett uansett — cache-bustet reload henter fersk versjon selv om oppryddingen delvis feilet
     }
