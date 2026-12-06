@@ -48,6 +48,7 @@ import {
   initCreateSite,
 } from './location.js?v=v1.69.7';
 import { renderObservations } from './observations.js?v=v1.69.7';
+import { samleFunnPerLokalitet } from './funn-kart.js';
 import { getVisitTimeSpan, isVisitLocked, visitExists, findOpenVisitId } from './visits.js';
 import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.69.7';
 import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.69.7';
@@ -74,6 +75,7 @@ import {
   cycleNetworkMode,
   isOfflineMode,
   syncNetworkModeToServiceWorker,
+  getAllOfflineLocations,
 } from './offline-db.js?v=v1.69.7';
 import { hentAoMeldinger, totalAoMeldinger } from './ao-messages.js?v=v1.69.7';
 import { checkRarity } from './rarity.js';
@@ -145,6 +147,8 @@ function queryDom() {
     aoSitesDropdown: document.getElementById('ao-sites-dropdown'),
     obsListEl: document.getElementById('obs-list'),
     obsListCountEl: document.getElementById('obs-list-count'),
+    obsListToolbar: document.getElementById('obs-list-toolbar'),
+    showAllOnMapBtn: document.getElementById('show-all-on-map-btn'),
     exportBtn: document.getElementById('export-btn'),
     copyBtn: document.getElementById('copy-btn'),
     copyOpenBtn: document.getElementById('copy-open-btn'),
@@ -345,7 +349,56 @@ function getListButtons() {
     shareBtn: dom.shareBtn,
     clearBtn: dom.clearBtn,
     aoDirectBtn: dom.aoDirectBtn,
+    obsListToolbar: dom.obsListToolbar,
+    showAllOnMapBtn: dom.showAllOnMapBtn,
   };
+}
+
+async function handleShowAllOnMap() {
+  if (!appState.observations.length) return;
+
+  const offlineSites = await getAllOfflineLocations().catch(() => []);
+  const kjenteLokaliteter = [
+    ...(appState.currentAoSites || []),
+    ...(getCachedPrivateSites() || []),
+    ...(Array.isArray(offlineSites) ? offlineSites : []),
+  ];
+
+  const { punkter, manglerKoordinater, totalObservasjoner } = samleFunnPerLokalitet(
+    appState.observations,
+    kjenteLokaliteter,
+  );
+
+  if (punkter.length === 0) {
+    showToast(t('observations.map_no_coordinates'), { raw: true });
+    return;
+  }
+
+  const hasCurrentPos = (
+    appState.currentPosition &&
+    typeof appState.currentPosition.lat === 'number' &&
+    typeof appState.currentPosition.lon === 'number' &&
+    !appState.currentPosition.isFallback
+  );
+
+  const returnTo = `${window.location.pathname}${window.location.search}`;
+  const mapData = {
+    mode: 'observations',
+    observationPoints: punkter,
+    missingCoordinateCount: manglerKoordinater.length,
+    missingLocationNames: manglerKoordinater.map((m) => m.placeName),
+    totalObservations: totalObservasjoner,
+    userPosition: hasCurrentPos ? appState.currentPosition : null,
+    returnTo,
+  };
+
+  try {
+    localStorage.setItem('mapData', JSON.stringify(mapData));
+  } catch (e) {
+    console.warn('Kunne ikke lagre mapData for funnoversikt:', e);
+  }
+
+  window.location.href = '/map.html?mode=funn';
 }
 
 function doRenderObservations() {
@@ -686,6 +739,10 @@ function setupEventListeners() {
     dom.clearBtn.addEventListener('click', () => {
       handleClear(appState.observations, dom, callbacks);
     });
+  }
+
+  if (dom.showAllOnMapBtn) {
+    dom.showAllOnMapBtn.addEventListener('click', handleShowAllOnMap);
   }
 
   document.addEventListener('obs:medobs-alle', (e) => {

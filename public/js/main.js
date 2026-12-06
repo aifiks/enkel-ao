@@ -10,7 +10,7 @@
 // og en manglende navngitt eksport gir SyntaxError som stopper HELE main.js,
 // ikke bare den ene funksjonen. Bump ved hver nye eksport vi blir avhengige
 // av. Samme fallgruve som storage.js-importen under og map.js sin api.js-import.
-import { logPageView, loadActivities, fetchAoSites, ensureAoPrivateSites } from './api.js?v=v1.69.7';
+import { logPageView, loadActivities, fetchAoSites, ensureAoPrivateSites, getCachedPrivateSites } from './api.js?v=v1.69.7';
 // Versjonert import: denne linjen har en HARD avhengighet til to navngitte
 // eksporter (loadAoDirectAutoClear/saveAoDirectAutoClear) som ikke fantes i
 // tiderligere versjoner av storage.js. Uten ?v= her kan Cloudflare servere en
@@ -33,6 +33,7 @@ import { DEFAULT_MAP_CENTER, setAoSiteSuggestions, initLocation, openMap, openMa
 // allerede - bare med gammel logikk). Se species-search.js/
 // observation-commit.js under for samme fiks, og docs/CLAUDE.md.
 import { renderObservations } from './observations.js?v=v1.69.7';
+import { samleFunnPerLokalitet } from './funn-kart.js';
 import { getVisitTimeSpan, isVisitLocked, visitExists, findOpenVisitId } from './visits.js';
 import { apneGruppeRedigering, lagreVentendeKartvalg, hentOgFjernVentendeKartvalg } from './gruppe-redigering.js?v=v1.69.7';
 import { openEditModal, hentOgFjernVentendeEditKartvalg } from './edit-modal.js?v=v1.69.7';
@@ -131,6 +132,8 @@ const dom = {
   activitySubmitBtn: document.getElementById('activity-submit'),
   activityPillsEl: document.getElementById('activity-pills'),
   obsListEl: document.getElementById('obs-list'),
+  obsListToolbar: document.getElementById('obs-list-toolbar'),
+  showAllOnMapBtn: document.getElementById('show-all-on-map-btn'),
   exportBtn: document.getElementById('export-btn'),
   copyBtn: document.getElementById('copy-btn'),
   copyOpenBtn: document.getElementById('copy-open-btn'),
@@ -240,6 +243,54 @@ function handleOpenMapImmediately(options = {}) {
   openMapPage(userPos, appState.currentAoSites || [], appState.currentAoSizeMeters || 1000, appState.selectedSpeciesGroup, '/', options);
 }
 
+/**
+ * Åpner kartet i oversiktsmodus med en tallsirkel per lokalitet som har funn.
+ */
+async function handleShowAllOnMap() {
+  if (!appState.observations.length) return;
+
+  const offlineSites = await getAllOfflineLocations().catch(() => []);
+  const kjenteLokaliteter = [
+    ...(appState.currentAoSites || []),
+    ...(getCachedPrivateSites() || []),
+    ...(Array.isArray(offlineSites) ? offlineSites : []),
+  ];
+
+  const { punkter, manglerKoordinater, totalObservasjoner } = samleFunnPerLokalitet(
+    appState.observations,
+    kjenteLokaliteter,
+  );
+
+  if (punkter.length === 0) {
+    showToast(t('observations.map_no_coordinates'), { raw: true });
+    return;
+  }
+
+  const hasCurrentPos = (
+    appState.currentPosition &&
+    typeof appState.currentPosition.lat === 'number' &&
+    typeof appState.currentPosition.lon === 'number' &&
+    !appState.currentPosition.isFallback
+  );
+
+  const mapData = {
+    mode: 'observations',
+    observationPoints: punkter,
+    missingCoordinateCount: manglerKoordinater.length,
+    missingLocationNames: manglerKoordinater.map((m) => m.placeName),
+    totalObservations: totalObservasjoner,
+    userPosition: hasCurrentPos ? appState.currentPosition : null,
+  };
+
+  try {
+    localStorage.setItem('mapData', JSON.stringify(mapData));
+  } catch (e) {
+    console.warn('Kunne ikke lagre mapData for funnoversikt:', e);
+  }
+
+  window.location.href = '/map.html?mode=funn';
+}
+
 function apneGruppeRedigeringForBesok(visitKey, utkast = null) {
   const erEtterreg = appState.etterregVisitKey === visitKey;
   const erApentBesokHer = !appState.etterregVisitKey && !!(appState.currentPlaceName || '').trim()
@@ -298,7 +349,16 @@ function loadState() {
 }
 
 function doRenderObservations() {
-  const buttons = { exportBtn: dom.exportBtn, copyBtn: dom.copyBtn, copyOpenBtn: dom.copyOpenBtn, shareBtn: dom.shareBtn, clearBtn: dom.clearBtn, aoDirectBtn: dom.aoDirectBtn };
+  const buttons = {
+    exportBtn: dom.exportBtn,
+    copyBtn: dom.copyBtn,
+    copyOpenBtn: dom.copyOpenBtn,
+    shareBtn: dom.shareBtn,
+    clearBtn: dom.clearBtn,
+    aoDirectBtn: dom.aoDirectBtn,
+    obsListToolbar: dom.obsListToolbar,
+    showAllOnMapBtn: dom.showAllOnMapBtn,
+  };
   renderObservations(appState.observations, dom.obsListEl, buttons, saveState);
   // renderObservations() aktiverer knappene rent basert på antall — overstyr
   // dem tilbake til sperret om en fellestur er aktiv (se
@@ -1305,6 +1365,7 @@ function setupEventListeners() {
   if (dom.shareBtn) dom.shareBtn.addEventListener('click', () => openShareDialog(appState.observations));
   if (dom.clearBtn) dom.clearBtn.addEventListener('click', () => handleClear(appState.observations, dom, callbacks));
   if (dom.aoDirectBtn) dom.aoDirectBtn.addEventListener('click', () => handleDirectSend(appState.observations, dom, callbacks));
+  if (dom.showAllOnMapBtn) dom.showAllOnMapBtn.addEventListener('click', handleShowAllOnMap);
 
   if (dom.aoDirectAutoClear) {
     dom.aoDirectAutoClear.checked = loadAoDirectAutoClear();
